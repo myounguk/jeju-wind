@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>제주 바람·파도 — 무료 실시간 해양기상 지도</title>
-<meta name="description" content="제주 전역 실시간 바람·돌풍·파도·너울·기온·강수를 14일 시간별로. Open-Meteo 무료 데이터, 설치 불필요.">
+<meta name="description" content="제주·한국·동아시아 어디서나 바람·돌풍·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로. Open-Meteo·RainViewer 무료 데이터.">
 <meta name="theme-color" content="#070d18">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="제주 바람·파도">
 <meta property="og:title" content="제주 바람·파도 — 무료 실시간 해양기상 지도">
-<meta property="og:description" content="제주 전역 바람·파도·너울·기온 14일 시간별 예보 지도">
+<meta property="og:description" content="제주 전역 바람·파도·너울·기온 30일 시간별 예보 지도">
 <meta property="og:type" content="website">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -21,24 +21,29 @@
 </head>
 <body>
 
-<div id="map" aria-label="제주 바람·파도 지도"></div>
+<div id="map" aria-label="바람·파도 지도"></div>
 
 <header id="topbar">
   <div class="brand">
     <div class="logo" aria-hidden="true">🌬️</div>
     <div class="bt">
       <h1>제주 바람·파도</h1>
-      <div id="brandSub">실시간 해양기상 · 14일 예보</div>
+      <div id="brandSub">실시간 해양기상 · 30일 예보</div>
     </div>
   </div>
-  <button id="refreshBtn" class="icon-btn" title="최신 데이터로 새로고침" aria-label="새로고침">⟳</button>
+  <div class="top-actions">
+    <button id="searchBtn" class="icon-btn" title="위치 검색" aria-label="위치 검색">🔍</button>
+    <button id="menuBtn" class="icon-btn" title="레이어 메뉴" aria-label="레이어 메뉴">☰</button>
+    <button id="refreshBtn" class="icon-btn" title="최신 데이터로 새로고침" aria-label="새로고침">⟳</button>
+  </div>
 </header>
 
 <div id="layerWrap">
-  <div class="layer-row" id="layerRow" role="tablist" aria-label="레이어">
+  <div class="layer-row" id="layerRow" role="tablist" aria-label="빠른 레이어">
     <button class="chip active" data-layer="wind" role="tab">💨 바람</button>
+    <button class="chip" data-layer="radar" role="tab">🌧️ 레이더</button>
     <button class="chip" data-layer="wave" role="tab">🌊 파도·너울</button>
-    <button class="chip" data-layer="temp" role="tab">🌡️ 기온·비</button>
+    <button class="chip" data-layer="temp" role="tab">🌡️ 기온</button>
   </div>
   <div class="sub-row">
     <div id="subRow" class="sub-chips"></div>
@@ -63,6 +68,10 @@
     <input id="hourSlider" type="range" min="0" max="335" value="0" step="1" aria-label="시간 선택">
   </div>
   <div id="dayPills" class="day-pills"></div>
+  <div id="radarBar" class="radar-bar" hidden>
+    <button id="radarLiveBtn" class="live-btn active" title="최신 레이더 프레임으로">● LIVE</button>
+    <span id="radarInfo" class="radar-info">최근 2시간 레이더</span>
+  </div>
   <div id="legend" class="legend">
     <div class="legend-head"><span id="legendTitle">풍속 (m/s)</span><span id="legendNote"></span></div>
     <div id="legendBar" class="legend-bar"></div>
@@ -79,7 +88,10 @@
       <h2 id="shName">–</h2>
       <div id="shSub" class="sh-sub"></div>
     </div>
-    <button id="shClose" class="icon-btn" aria-label="상세 닫기">✕</button>
+    <div class="sh-actions">
+      <button id="shFav" class="icon-btn fav-btn" aria-label="즐겨찾기 저장" title="즐겨찾기">☆</button>
+      <button id="shClose" class="icon-btn" aria-label="상세 닫기">✕</button>
+    </div>
   </div>
   <div id="shNow" class="now-grid"></div>
   <div class="sheet-tabs">
@@ -90,10 +102,78 @@
   <div id="shList" class="sh-list"></div>
 </div>
 
+<!-- 위치 검색 + 즐겨찾기 -->
+<div id="searchModal" class="search-modal" hidden>
+  <div class="search-panel" role="dialog" aria-label="위치 검색">
+    <div class="search-head">
+      <span class="si" aria-hidden="true">🔍</span>
+      <input id="searchInput" type="search" placeholder="도시·지역 검색 (예: 부산, 오키나와, 도쿄)" autocomplete="off" enterkeyhint="search">
+      <button id="searchClose" class="icon-btn" aria-label="검색 닫기">✕</button>
+    </div>
+    <div id="searchStatus" class="search-status"></div>
+    <div id="searchResults" class="search-results"></div>
+    <div id="favSection" class="fav-section">
+      <div class="fav-title">⭐ 즐겨찾기</div>
+      <div id="favList" class="fav-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Windy-style 레이어 드로어 -->
+<div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+<aside id="drawer" class="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h2>레이어</h2>
+    <button id="drawerClose" class="icon-btn" aria-label="레이어 메뉴 닫기">✕</button>
+  </div>
+  <div class="drawer-body">
+    <section class="dsec">
+      <div class="dtitle">강수 · 레이더</div>
+      <button class="drow" id="drawerRadar">
+        <span class="di">🌧️</span>
+        <span class="dl"><b>날씨 레이더 (실시간)</b><small>RainViewer · 최근 2시간 강수</small></span>
+        <span class="dchev">›</span>
+      </button>
+    </section>
+    <section class="dsec">
+      <div class="dtitle">💨 바람</div>
+      <div class="dchips" data-group="wind"></div>
+      <div class="dgrid2">
+        <div>
+          <div class="dlabel">풍속 단위</div>
+          <div class="dseg" id="dUnitSeg"><button data-u="ms" class="active">m/s</button><button data-u="kt">kt</button></div>
+        </div>
+        <div>
+          <div class="dlabel">고도</div>
+          <div class="dseg" id="altSeg"><button data-alt="10m" class="active">지면 10m</button><button data-alt="850hPa">1.5km</button><button data-alt="500hPa">5.5km</button></div>
+        </div>
+      </div>
+    </section>
+    <section class="dsec">
+      <div class="dtitle">🌊 파도 · 너울</div>
+      <div class="dchips" data-group="wave"></div>
+    </section>
+    <section class="dsec">
+      <div class="dtitle">🌡️ 기온 · 구름 · 비</div>
+      <div class="dchips" data-group="temp"></div>
+    </section>
+    <section class="dsec">
+      <div class="dtitle">😷 대기질</div>
+      <div class="dchips" data-group="aq"></div>
+    </section>
+    <section class="dsec">
+      <div class="dtitle">지도 표시</div>
+      <label class="dswitch"><span>입자 애니메이션</span><input type="checkbox" id="swParticles" checked><i></i></label>
+      <label class="dswitch"><span>기압 등치선 (아이소바)</span><input type="checkbox" id="swIsobars"><i></i></label>
+    </section>
+    <div class="dfoot">데이터: Open-Meteo · RainViewer · Esri — 무료, API 키 없음</div>
+  </div>
+</aside>
+
 <div id="loader" class="loader">
   <div class="loader-card">
     <div class="spinner" aria-hidden="true"></div>
-    <div id="loaderText">제주 전역 바람·파도 데이터를 불러오는 중…</div>
+    <div id="loaderText">바람·파도 데이터를 불러오는 중…</div>
     <button id="retryBtn" class="retry" hidden>다시 시도</button>
   </div>
 </div>

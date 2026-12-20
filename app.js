@@ -1,6 +1,12 @@
-/* 제주 바람·파도 — jeju-wind
- * 100% free live data: Open-Meteo Forecast (14d hourly) + Marine (up to 10d hourly)
- * Leaflet dark map + canvas wind particles + canvas heatmap + point detail sheet
+/* 바람·파도 지도 (jeju-wind)
+ * 100% free, API-key-free live data:
+ *   - Open-Meteo Forecast API (14일 1시간 간격, 지면/850hPa/500hPa 바람·기온·구름·강수·기압)
+ *   - Open-Meteo Ensemble API (gfs_seamless control, 15~30일 720시간 스티치, IndexedDB 캐시)
+ *   - Open-Meteo Marine API (파도·너울·파주기·수온, 최대 10일)
+ *   - Open-Meteo Air Quality API (PM10·PM2.5, 5일)
+ *   - Open-Meteo Geocoding API (위치 검색)
+ *   - RainViewer 공개 레이더 타일 (최근 2시간, LIVE)
+ * Leaflet dark map + Windy-style wind particles + heatmap + isobars + dynamic 5×4 viewport grid
  */
 (function () {
   'use strict';
@@ -8,19 +14,16 @@
   /* =========================================================
    *  Config
    * ========================================================= */
-  var GRID_LATS = [32.95, 33.11, 33.27, 33.43, 33.59, 33.75];
-  var GRID_LONS = [125.90, 126.225, 126.55, 126.875, 127.20];
-  var NLAT = GRID_LATS.length, NLON = GRID_LONS.length;
-  var GRID_N = NLAT * NLON;                // 30 grid points
-  var SPOTS = window.JEJU_GEO.spots;       // 12 named points
-  var SPOT_N = SPOTS.length;
-  var ALL_N = GRID_N + SPOT_N;             // 42 points in one batched call
   var KT = 1.943844;
-  var FC_HOURLY = 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,precipitation,precipitation_probability,weather_code';
+  var FC_HOURLY = 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,precipitation,precipitation_probability,weather_code,cloud_cover,pressure_msl,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa';
   var MA_HOURLY = 'wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,sea_surface_temperature';
+  var AQ_HOURLY = 'pm10,pm2_5';
+  var FC_KEYS = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
+  var GRID_ROWS = 4, GRID_COLS = 5; // dynamic viewport grid: 4×5 = 20 points
 
   var DOW = ['일', '월', '화', '수', '목', '금', '토'];
   var COMPASS8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
+
   var WMO = {
     0: ['☀️', '맑음'], 1: ['🌤️', '대체로 맑음'], 2: ['⛅', '구름 조금'], 3: ['☁️', '흐림'],
     45: ['🌫️', '안개'], 48: ['🌫️', '짙은 안개'], 51: ['🌦️', '약한 이슬비'], 53: ['🌦️', '이슬비'], 55: ['🌦️', '강한 이슬비'],
@@ -35,59 +38,125 @@
     return WMO[code] || WMO_UNKNOWN;
   }
 
-  /* Palettes: stops are [fraction 0..1+, [r,g,b,a]] mapped against the variable domain */
+  /* Palettes: stops are [fraction of domain, [r,g,b,a]] */
   var PALETTES = {
-    /* Windy-style wind ramp by knots: 0-5 deep blue, 5-10 cyan/teal, 10-15 green, 15-20 yellow, 20-30+ orange/red/magenta */
+    /* Windy-style wind ramp by knots (domain 0..30 m/s): 0-5 deep blue, 5-10 cyan, 10-15 green, 15-20 yellow, 20-30+ orange/red/magenta */
     wind: [[0, [42, 38, 118, 0.34]], [0.086, [26, 82, 196, 0.44]], [0.171, [0, 162, 236, 0.50]], [0.257, [0, 206, 190, 0.54]], [0.343, [86, 218, 82, 0.58]], [0.429, [206, 230, 44, 0.62]], [0.514, [255, 200, 0, 0.66]], [0.600, [255, 130, 0, 0.70]], [0.686, [255, 50, 10, 0.74]], [0.857, [230, 0, 82, 0.78]], [1.03, [168, 0, 202, 0.82]]],
     gust: [[0, [42, 38, 118, 0.32]], [0.129, [26, 82, 196, 0.42]], [0.257, [0, 162, 236, 0.48]], [0.386, [0, 206, 190, 0.52]], [0.514, [86, 218, 82, 0.56]], [0.643, [206, 230, 44, 0.60]], [0.772, [255, 195, 0, 0.64]], [0.90, [255, 120, 0, 0.68]], [1.025, [255, 40, 10, 0.74]], [1.15, [230, 0, 82, 0.78]]],
-    wave: [[0, [30, 50, 110, 0.08]], [0.06, [30, 80, 190, 0.28]], [0.16, [0, 150, 230, 0.40]], [0.30, [0, 205, 170, 0.46]], [0.50, [240, 215, 50, 0.52]], [0.70, [255, 130, 0, 0.58]], [1.0, [230, 30, 80, 0.66]]],
+    wave: [[0, [30, 60, 130, 0.10]], [0.06, [30, 90, 200, 0.30]], [0.16, [0, 160, 235, 0.42]], [0.30, [0, 210, 175, 0.48]], [0.50, [240, 215, 50, 0.54]], [0.70, [255, 130, 0, 0.60]], [1.0, [230, 30, 80, 0.68]]],
     period: [[0, [40, 60, 140, 0.12]], [0.25, [0, 150, 220, 0.38]], [0.50, [0, 205, 150, 0.46]], [0.75, [250, 215, 40, 0.52]], [1.0, [255, 90, 40, 0.60]]],
     temp: [[0, [70, 0, 160, 0.42]], [0.135, [45, 90, 220, 0.42]], [0.27, [0, 175, 235, 0.42]], [0.405, [0, 205, 150, 0.42]], [0.54, [150, 225, 60, 0.42]], [0.676, [255, 215, 0, 0.45]], [0.81, [255, 140, 0, 0.50]], [0.946, [240, 50, 30, 0.54]], [1.0, [150, 0, 60, 0.58]]],
     sst: [[0, [50, 40, 160, 0.42]], [0.18, [30, 110, 220, 0.42]], [0.36, [0, 190, 225, 0.42]], [0.55, [90, 225, 130, 0.45]], [0.73, [255, 205, 0, 0.48]], [0.91, [255, 90, 30, 0.52]], [1.09, [200, 0, 60, 0.56]]],
+    cloud: [[0, [190, 205, 225, 0.0]], [0.25, [195, 212, 235, 0.14]], [0.5, [215, 228, 242, 0.30]], [0.75, [238, 245, 252, 0.44]], [1.0, [255, 255, 255, 0.58]]],
     prob: [[0, [40, 60, 120, 0.0]], [0.20, [60, 120, 220, 0.16]], [0.45, [0, 170, 235, 0.36]], [0.65, [80, 110, 240, 0.50]], [0.85, [170, 70, 230, 0.60]], [1.0, [240, 70, 160, 0.68]]],
-    precip: [[0, [40, 60, 120, 0.0]], [0.005, [90, 160, 240, 0.22]], [0.05, [30, 120, 240, 0.42]], [0.20, [40, 70, 220, 0.54]], [0.50, [110, 40, 220, 0.62]], [0.80, [220, 40, 190, 0.70]], [1.0, [255, 60, 90, 0.76]]]
+    precip: [[0, [40, 60, 120, 0.0]], [0.005, [90, 160, 240, 0.22]], [0.05, [30, 120, 240, 0.42]], [0.20, [40, 70, 220, 0.54]], [0.50, [110, 40, 220, 0.62]], [0.80, [220, 40, 190, 0.70]], [1.0, [255, 60, 90, 0.76]]],
+    acc: [[0, [40, 60, 120, 0.0]], [0.02, [90, 160, 240, 0.22]], [0.08, [30, 120, 240, 0.42]], [0.20, [40, 70, 220, 0.56]], [0.40, [110, 40, 220, 0.64]], [0.70, [220, 40, 190, 0.72]], [1.0, [255, 60, 90, 0.78]]],
+    aq: [[0, [0, 180, 120, 0.10]], [0.20, [0, 200, 120, 0.30]], [0.40, [255, 215, 0, 0.44]], [0.55, [255, 140, 0, 0.52]], [0.73, [240, 40, 40, 0.60]], [0.87, [160, 0, 160, 0.66]], [1.0, [120, 0, 60, 0.72]]],
+    aq10: [[0, [0, 180, 120, 0.08]], [0.20, [0, 200, 120, 0.26]], [0.40, [255, 215, 0, 0.42]], [0.55, [255, 140, 0, 0.50]], [0.73, [240, 40, 40, 0.58]], [0.87, [160, 0, 160, 0.64]], [1.0, [120, 0, 60, 0.70]]]
   };
 
   var VARS = {
-    wind_speed: { layer: 'wind', label: '풍속', src: 'fc', key: 'ws', dir: 'wd', palette: 'wind', domain: [0, 30], wind: true, ticksMs: [0, 5, 10, 15, 20, 25, 30], ticksKt: [0, 10, 20, 30, 40, 50] },
-    wind_gust: { layer: 'wind', label: '돌풍', src: 'fc', key: 'wg', dir: 'wd', palette: 'gust', domain: [0, 40], wind: true, ticksMs: [0, 8, 16, 24, 32, 40], ticksKt: [0, 15, 30, 45, 60, 75] },
-    wave_height: { layer: 'wave', label: '파고', src: 'ma', key: 'wh', dir: 'wdir', palette: 'wave', domain: [0, 5], unit: 'm', ticks: [0, 1, 2, 3, 4, 5] },
-    swell_height: { layer: 'wave', label: '너울', src: 'ma', key: 'sh', dir: 'sdir', palette: 'wave', domain: [0, 5], unit: 'm', ticks: [0, 1, 2, 3, 4, 5] },
-    wave_period: { layer: 'wave', label: '파주기', src: 'ma', key: 'wp', palette: 'period', domain: [2, 14], unit: 's', ticks: [2, 4, 6, 8, 10, 12, 14] },
-    sst: { layer: 'wave', label: '수온', src: 'ma', key: 'sst', palette: 'sst', domain: [8, 30], unit: '°C', ticks: [8, 12, 16, 20, 24, 28] },
-    temp: { layer: 'temp', label: '기온', src: 'fc', key: 't2', palette: 'temp', domain: [-5, 32], unit: '°C', ticks: [-5, 0, 5, 10, 15, 20, 25, 30] },
-    precip_prob: { layer: 'temp', label: '강수확률', src: 'fc', key: 'pp', palette: 'prob', domain: [0, 100], unit: '%', ticks: [0, 20, 40, 60, 80, 100] },
-    precip: { layer: 'temp', label: '강수량', src: 'fc', key: 'pr', palette: 'precip', domain: [0, 20], unit: 'mm', ticks: [0, 1, 4, 10, 20] }
+    wind_speed: { layer: 'wind', label: '풍속', chip: '풍속', src: 'fc', key: 'ws', dirKey: 'wd', palette: 'wind', domain: [0, 30], wind: true, ticksMs: [0, 5, 10, 15, 20, 25, 30], ticksKt: [0, 10, 20, 30, 40, 50] },
+    wind_gust: { layer: 'wind', label: '돌풍', chip: '돌풍', src: 'fc', key: 'wg', dirKey: 'wd', palette: 'gust', domain: [0, 40], wind: true, ticksMs: [0, 8, 16, 24, 32, 40], ticksKt: [0, 15, 30, 45, 60, 75] },
+    wave_height: { layer: 'wave', label: '파고', chip: '파고', src: 'ma', key: 'wh', dirKey: 'wdir', palette: 'wave', domain: [0, 5], unit: 'm', ticks: [0, 1, 2, 3, 4, 5] },
+    swell_height: { layer: 'wave', label: '너울', chip: '너울', src: 'ma', key: 'sh', dirKey: 'sdir', palette: 'wave', domain: [0, 5], unit: 'm', ticks: [0, 1, 2, 3, 4, 5] },
+    wave_period: { layer: 'wave', label: '파주기', chip: '파주기', src: 'ma', key: 'wp', palette: 'period', domain: [2, 14], unit: 's', ticks: [2, 4, 6, 8, 10, 12, 14] },
+    sst: { layer: 'wave', label: '수온', chip: '수온', src: 'ma', key: 'sst', palette: 'sst', domain: [8, 30], unit: '°C', ticks: [8, 12, 16, 20, 24, 28] },
+    temp: { layer: 'temp', label: '기온', chip: '기온', src: 'fc', key: 't2', palette: 'temp', domain: [-5, 32], unit: '°C', ticks: [-5, 0, 5, 10, 15, 20, 25, 30] },
+    cloud: { layer: 'temp', label: '구름량', chip: '구름량', src: 'fc', key: 'cc', palette: 'cloud', domain: [0, 100], unit: '%', ticks: [0, 20, 40, 60, 80, 100] },
+    precip_prob: { layer: 'temp', label: '강수확률', chip: '강수확률', src: 'fc', key: 'pp', palette: 'prob', domain: [0, 100], unit: '%', ticks: [0, 20, 40, 60, 80, 100] },
+    precip: { layer: 'temp', label: '강수량', chip: '강수량', src: 'fc', key: 'pr', palette: 'precip', domain: [0, 20], unit: 'mm', ticks: [0, 1, 4, 10, 20] },
+    precip_acc: { layer: 'temp', label: '24h 누적강수', chip: '24h 누적강수', src: 'fc', key: 'pr', palette: 'acc', domain: [0, 50], unit: 'mm', ticks: [0, 5, 10, 20, 30, 50] },
+    pm25: { layer: 'aq', label: '초미세먼지 PM2.5', chip: 'PM2.5', src: 'aq', key: 'pm25', palette: 'aq', domain: [0, 75], unit: 'µg/m³', ticks: [0, 15, 30, 55, 75] },
+    pm10: { layer: 'aq', label: '미세먼지 PM10', chip: 'PM10', src: 'aq', key: 'pm10', palette: 'aq10', domain: [0, 150], unit: 'µg/m³', ticks: [0, 30, 60, 90, 120, 150] }
   };
-  var LAYER_DEFAULT = { wind: 'wind_speed', wave: 'wave_height', temp: 'temp' };
-  var LAYER_SUBS = { wind: ['wind_speed', 'wind_gust'], wave: ['wave_height', 'swell_height', 'wave_period', 'sst'], temp: ['temp', 'precip_prob', 'precip'] };
+  var LAYER_DEFAULT = { wind: 'wind_speed', wave: 'wave_height', temp: 'temp', aq: 'pm25' };
+  var LAYER_SUBS = { wind: ['wind_speed', 'wind_gust'], wave: ['wave_height', 'swell_height', 'wave_period', 'sst'], temp: ['temp', 'cloud', 'precip_prob', 'precip', 'precip_acc'], aq: ['pm25', 'pm10'] };
+  var ALT_INFO = {
+    '10m': { label: '지면 10m', ws: 'ws', wd: 'wd' },
+    '850hPa': { label: '1.5km 850hPa', ws: 'ws850', wd: 'wd850' },
+    '500hPa': { label: '5.5km 500hPa', ws: 'ws500', wd: 'wd500' }
+  };
+
+  /* Named places: 12 Jeju diving spots + major Korean / East Asian cities */
+  var JEJU_SPOTS = window.JEJU_GEO.spots;
+  var EXTRA_PLACES = [
+    { id: 'seoul', name: '서울', lat: 37.5665, lon: 126.9780, prio: 13 },
+    { id: 'busan', name: '부산', lat: 35.1796, lon: 129.0756, prio: 14 },
+    { id: 'tokyo', name: '도쿄', lat: 35.6762, lon: 139.6503, prio: 15 },
+    { id: 'osaka', name: '오사카', lat: 34.6937, lon: 135.5023, prio: 16 },
+    { id: 'shanghai', name: '상하이', lat: 31.2304, lon: 121.4737, prio: 17 },
+    { id: 'taipei', name: '타이베이', lat: 25.0330, lon: 121.5654, prio: 18 },
+    { id: 'okinawa', name: '오키나와', lat: 26.2124, lon: 127.6809, prio: 19 },
+    { id: 'incheon', name: '인천', lat: 37.4563, lon: 126.7052, prio: 20 },
+    { id: 'daegu', name: '대구', lat: 35.8714, lon: 128.6014, prio: 21 },
+    { id: 'gwangju', name: '광주', lat: 35.1595, lon: 126.8526, prio: 22 },
+    { id: 'gangneung', name: '강릉', lat: 37.7519, lon: 128.8761, prio: 23 },
+    { id: 'yeosu', name: '여수', lat: 34.7604, lon: 127.6622, prio: 24 },
+    { id: 'ulleung', name: '울릉도', lat: 37.4844, lon: 130.9054, prio: 25 }
+  ];
+  var CATALOG = JEJU_SPOTS.map(function (s) { return { id: s.id, name: s.name, lat: s.lat, lon: s.lon, prio: s.prio, kind: 'jeju' }; })
+    .concat(EXTRA_PLACES.map(function (c) { return { id: c.id, name: c.name, lat: c.lat, lon: c.lon, prio: c.prio, kind: 'city' }; }));
+
+  /* Korean → Latin aliases so Open-Meteo geocoding finds major cities when typed in Hangul */
+  var GEO_ALIASES = {
+    '서울': 'Seoul', '부산': 'Busan', '제주': 'Jeju', '제주도': 'Jeju', '서귀포': 'Seogwipo', '인천': 'Incheon', '대구': 'Daegu', '대전': 'Daejeon',
+    '광주': 'Gwangju', '울산': 'Ulsan', '수원': 'Suwon', '춘천': 'Chuncheon', '강릉': 'Gangneung', '속초': 'Sokcho', '양양': 'Yangyang', '여수': 'Yeosu',
+    '목포': 'Mokpo', '포항': 'Pohang', '경주': 'Gyeongju', '울릉도': 'Ulleung', '독도': 'Dokdo', '안동': 'Andong', '전주': 'Jeonju', '청주': 'Cheongju',
+    '천안': 'Cheonan', '창원': 'Changwon', '김해': 'Gimhae', '거제': 'Geoje', '통영': 'Tongyeong', '순천': 'Suncheon', '완도': 'Wando', '진도': 'Jindo',
+    '성산': 'Seongsan', '중문': 'Jungmun', '협재': 'Hyeopjae', '한림': 'Hallim', '애월': 'Aewol', '조천': 'Jocheon', '구좌': 'Gujwa', '표선': 'Pyoseon',
+    '남원': 'Namwon', '대정': 'Daejeong', '한경': 'Hangyeong', '추자도': 'Chuja', '가파도': 'Gapa', '마라도': 'Marado', '우도': 'Udo',
+    '도쿄': 'Tokyo', '오사카': 'Osaka', '오키나와': 'Okinawa', '교토': 'Kyoto', '후쿠오카': 'Fukuoka', '삿포로': 'Sapporo', '나고야': 'Nagoya', '히로시마': 'Hiroshima',
+    '나하': 'Naha', '상하이': 'Shanghai', '베이징': 'Beijing', '타이베이': 'Taipei', '홍콩': 'Hong Kong', '싱가포르': 'Singapore', '하노이': 'Hanoi', '방콕': 'Bangkok',
+    '마닐라': 'Manila', '세부': 'Cebu', '괌': 'Guam', '사이판': 'Saipan', '시드니': 'Sydney', '뉴욕': 'New York', '로스앤젤레스': 'Los Angeles', '파리': 'Paris',
+    '런던': 'London', '하와이': 'Honolulu', '호놀룰루': 'Honolulu', '블라디보스토크': 'Vladivostok'
+  };
+
+  var FAV_KEY = 'jejuwind.favs';
+  var RADAR_GRADIENT = 'linear-gradient(90deg, rgba(120,210,255,.18) 0%, #63c7ff 8%, #38d5ff 16%, #37e07a 34%, #ffe14a 52%, #ff9a3d 68%, #ff3b3b 82%, #e03bd6 92%, #8a2be2 100%)';
 
   /* =========================================================
    *  State & DOM
    * ========================================================= */
-  var state = { hour: 0, varKey: 'wind_speed', units: 'ms', playing: false, detail: null, sheetTab: 'hourly', mapReady: false };
+  var state = {
+    hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
+    alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
+    detail: null, sheetTab: 'hourly',
+    radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
+  };
 
   function $(id) { return document.getElementById(id); }
-  var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shHint, shClose;
+  var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shHint, shClose, shFav;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
   var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl, longBadge;
+  var radarBar, radarLiveBtn, radarInfo;
+  var drawer, drawerBackdrop, drawerClose, drawerRadar, dUnitSeg, altSeg, swParticles, swIsobars;
+  var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
+  var radarLayer = null;
 
   var data = null;
   var map = null;
-  var heatCanvas, particleCanvas, heatCanvas2d = null, particleCtx = null;
+  var heatCanvas, particleCanvas, isobarCanvas, heatCtx = null, particleCtx = null, isobarCtx = null;
   var pickMarker = null;
   var badges = [];
-  var coastOutline = null;
+  var dayGroups = [];
+  var fieldCache = new Map();
+  var uvCache = new Map();
+  var pointCache = new Map();
+  var viewTimer = null, viewSeq = 0, ensTimer = null, viewReadySeq = 0;
+  var radarTimer = null, playTimer = null;
+  var searchTimer = null, searchSeq = 0;
 
   /* =========================================================
    *  Small helpers
    * ========================================================= */
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function clampf(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function round4(x) { return Math.round(x * 1e4) / 1e4; }
+  function escHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
-  function parseParts(s) {
-    return { y: +s.slice(0, 4), mo: +s.slice(5, 7), d: +s.slice(8, 10), h: +s.slice(11, 13) };
-  }
+  function parseParts(s) { return { y: +s.slice(0, 4), mo: +s.slice(5, 7), d: +s.slice(8, 10), h: +s.slice(11, 13) }; }
   function dayOfWeek(s) {
     var p = s.slice(0, 10).split('-');
     return DOW[new Date(+p[0], +p[1] - 1, +p[2]).getDay()];
@@ -100,6 +169,24 @@
     return p.mo + '월 ' + p.d + '일 (' + dayOfWeek(s) + ') ' + fmtHM(s);
   }
   function fmtShort(s) { return fmtMD(s) + ' ' + (+s.slice(11, 13)) + '시'; }
+  function kstStamp(unixSec) {
+    var s = new Date(unixSec * 1000).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' });
+    return s.slice(0, 10) + 'T' + s.slice(11, 16);
+  }
+  function kstNowString() {
+    var s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' });
+    var d = s.slice(0, 10), hm = s.slice(11, 16);
+    var h = +hm.slice(0, 2), m = +hm.slice(3, 5);
+    if (m >= 50) { h += 1; if (h >= 24) h = 0; }
+    return d + 'T' + pad2(h) + ':00';
+  }
+  function findNowHourIn(times) {
+    var s = kstNowString();
+    var idx = times.indexOf(s);
+    if (idx >= 0) return idx;
+    for (var i = 0; i < times.length; i++) if (times[i] >= s) return i;
+    return 0;
+  }
 
   function dirName(deg) {
     if (deg == null || isNaN(deg)) return '–';
@@ -118,7 +205,6 @@
     return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  /* Formatting */
   function windParts(ms) {
     var kt = state.units === 'kt';
     if (ms == null || isNaN(ms)) return { n: '–', u: '' };
@@ -136,12 +222,29 @@
       case 'wave_period': return { n: raw.toFixed(1), u: 's' };
       case 'sst': return { n: raw.toFixed(1), u: '°C' };
       case 'temp': return { n: raw.toFixed(1), u: '°C' };
+      case 'cloud': return { n: Math.round(raw) + '', u: '%' };
       case 'precip_prob': return { n: Math.round(raw) + '', u: '%' };
       case 'precip': return { n: raw < 0.05 ? '0' : raw < 1 ? raw.toFixed(1) : raw.toFixed(0), u: 'mm' };
+      case 'precip_acc': return { n: raw < 0.05 ? '0' : raw < 10 ? raw.toFixed(1) : raw.toFixed(0), u: 'mm' };
+      case 'pm25': case 'pm10': return { n: Math.round(raw) + '', u: 'µg' };
     }
     return { n: '–', u: '' };
   }
   function fmtOpt(v, dec, unit) { return (v == null || isNaN(v)) ? '–' : v.toFixed(dec) + unit; }
+
+  function accSum(arr, hour) {
+    if (!arr || !arr.length) return NaN;
+    var s = 0, n = 0, end = Math.min(arr.length - 1, hour + 23);
+    for (var i = hour; i <= end; i++) { var v = arr[i]; if (v === v) { s += v; n++; } }
+    return n >= Math.min(6, end - hour + 1) ? s : NaN;
+  }
+
+  function windAt(fc, idx) {
+    if (!fc) return { sp: NaN, dir: NaN };
+    var a = ALT_INFO[state.alt] || ALT_INFO['10m'];
+    var spArr = fc[a.ws], dArr = fc[a.wd];
+    return { sp: spArr ? spArr[idx] : NaN, dir: dArr ? dArr[idx] : NaN };
+  }
 
   function toast(msg, ms) {
     if (!toastEl) return;
@@ -189,13 +292,11 @@
     }
     return 'linear-gradient(90deg,' + parts.join(',') + ')';
   }
-  /* particle colours: Windy-style glowing white streamlines, brighter when faster */
   var P_COLOR_LUT = (function () {
     var arr = [];
     for (var i = 0; i < 64; i++) {
       var f = i / 63;
-      var a = 0.30 + f * 0.52;
-      arr.push('rgba(238,247,255,' + a.toFixed(2) + ')');
+      arr.push('rgba(238,247,255,' + (0.30 + f * 0.52).toFixed(2) + ')');
     }
     return arr;
   })();
@@ -207,12 +308,11 @@
     map = L.map('map', {
       center: [33.36, 126.53],
       zoom: 10,
-      minZoom: 8,
-      maxZoom: 13,
+      minZoom: 3,
+      maxZoom: 12,
       zoomSnap: 0.25,
       zoomDelta: 0.5,
-      maxBounds: L.latLngBounds([32.3, 124.6], [34.4, 128.6]),
-      maxBoundsViscosity: 0.7,
+      worldCopyJump: true,
       zoomControl: false,
       attributionControl: true,
       preferCanvas: true
@@ -220,28 +320,45 @@
     map.attributionControl.setPrefix(false);
     L.control.zoom({ position: 'topright' }).addTo(map);
 
-    /* Label-free dark basemap. (CartoDB dark_nolabels now returns "API KEY REQUIRED" watermark tiles without a key,
-       so we keep Esri Dark Gray Base without its reference layer and draw our own crisp Korean labels.) */
-    var esriAttr = 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · Data <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>';
+    /* Label-free dark basemap (CartoDB dark_nolabels now needs an API key; Esri Dark Gray Base is key-free). */
+    var esriAttr = 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · Weather <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · Radar <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>';
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-      minZoom: 8, maxZoom: 18, attribution: esriAttr
+      minZoom: 3, maxZoom: 18, attribution: esriAttr
     }).addTo(map);
 
-    /* Crisp Jeju coastline: soft outer glow + bright shoreline stroke (works even if tiles are slow/offline) */
+    /* Panes (bottom → top) */
+    map.createPane('radarPane'); map.getPane('radarPane').style.zIndex = 220; map.getPane('radarPane').style.pointerEvents = 'none';
+    map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
+    map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
+    map.createPane('isobarPane'); map.getPane('isobarPane').style.zIndex = 320; map.getPane('isobarPane').style.pointerEvents = 'none';
+
+    heatCanvas = L.DomUtil.create('canvas', 'jw-canvas');
+    particleCanvas = L.DomUtil.create('canvas', 'jw-canvas');
+    isobarCanvas = L.DomUtil.create('canvas', 'jw-canvas');
+    [heatCanvas, particleCanvas, isobarCanvas].forEach(function (c) {
+      c.style.position = 'absolute'; c.style.left = '0'; c.style.top = '0'; c.style.pointerEvents = 'none';
+    });
+    map.getPane('heatPane').appendChild(heatCanvas);
+    map.getPane('particlePane').appendChild(particleCanvas);
+    map.getPane('isobarPane').appendChild(isobarCanvas);
+    heatCtx = heatCanvas.getContext('2d');
+    isobarCtx = isobarCanvas.getContext('2d');
+
+    /* Crisp Jeju coastline: soft outer glow + bright shoreline (always drawn) */
     var glowStyle = { color: '#4fc3ff', weight: 6, opacity: 0.15, fill: false, interactive: false };
     var coastStyle = { color: 'rgba(175,232,255,0.95)', weight: 1.7, opacity: 0.95, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
     var isletGlow = { color: '#4fc3ff', weight: 3.5, opacity: 0.13, fill: false, interactive: false };
     var isletStyle = { color: 'rgba(175,232,255,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
     if (window.JEJU_GEO.island && window.JEJU_GEO.island[0]) {
-      coastOutline = L.polygon(window.JEJU_GEO.island[0], glowStyle).addTo(map);
-      coastOutline = L.polygon(window.JEJU_GEO.island[0], coastStyle).addTo(map);
+      L.polygon(window.JEJU_GEO.island[0], glowStyle).addTo(map);
+      L.polygon(window.JEJU_GEO.island[0], coastStyle).addTo(map);
     }
     (window.JEJU_GEO.islets || []).forEach(function (ring) {
       L.polygon(ring, isletGlow).addTo(map);
       L.polygon(ring, isletStyle).addTo(map);
     });
 
-    /* Subtle Korean geographic labels (basemap tiles carry no labels of their own) */
+    /* Subtle Korean geographic labels around Jeju */
     var geoLabels = [
       { lat: 33.3617, lon: 126.5292, html: '▲ 한라산 1,947m', cls: 'geo-label' },
       { lat: 33.040, lon: 126.58, html: '제주 남부 해역', cls: 'geo-label sea' }
@@ -253,28 +370,23 @@
       }).addTo(map);
     });
 
-    /* dedicated panes for our canvases (under markers, above tiles) */
-    map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
-    map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
-
-    heatCanvas = L.DomUtil.create('canvas', 'jw-canvas');
-    particleCanvas = L.DomUtil.create('canvas', 'jw-canvas');
-    [heatCanvas, particleCanvas].forEach(function (c) {
-      c.style.position = 'absolute'; c.style.left = '0'; c.style.top = '0'; c.style.pointerEvents = 'none';
-    });
-    map.getPane('heatPane').appendChild(heatCanvas);
-    map.getPane('particlePane').appendChild(particleCanvas);
-    heatCanvas2d = heatCanvas.getContext('2d');
-
     pickMarker = L.circleMarker([33.36, 126.53], { radius: 7, color: '#ffffff', weight: 2.5, fillColor: '#38d5ff', fillOpacity: 0.95, interactive: false, pane: 'markerPane' });
 
-    map.on('move zoom', function () { positionCanvases(); scheduleHeat(); scheduleBadgeLayout(); });
-    map.on('moveend zoomend resize', function () { positionCanvases(); scheduleHeat(); scheduleBadgeLayout(); });
-    map.on('click', function (e) {
-      openCoordDetail(e.latlng.lat, e.latlng.lng);
+    map.on('move zoom', function () { positionCanvases(); scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); });
+    map.on('moveend zoomend', function () {
+      positionCanvases(); scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout();
+      setZoomFar();
+      if (data && state.mapReady) scheduleViewLoad(500);
     });
-
+    map.on('click', function (e) { openCoordDetail(e.latlng.lat, e.latlng.lng, null); });
     state.mapReady = true;
+    window.__jw = { map: map };
+  }
+
+  function setZoomFar() {
+    if (!map) return;
+    var far = map.getZoom() < 7.25;
+    map.getContainer().classList.toggle('zoomfar', far);
   }
 
   function positionCanvases() {
@@ -282,6 +394,7 @@
     var tl = map.containerPointToLayerPoint([0, 0]);
     L.DomUtil.setPosition(heatCanvas, tl);
     L.DomUtil.setPosition(particleCanvas, tl);
+    L.DomUtil.setPosition(isobarCanvas, tl);
   }
 
   function fitJeju() {
@@ -294,17 +407,12 @@
       paddingBottomRight: L.point(14, padBottom),
       animate: false
     });
+    setZoomFar();
   }
 
   /* =========================================================
-   *  Data loading
+   *  Data URLs / fetch
    * ========================================================= */
-  function buildCoords() {
-    var coords = [];
-    for (var a = 0; a < NLAT; a++) for (var b = 0; b < NLON; b++) coords.push({ lat: GRID_LATS[a], lon: GRID_LONS[b] });
-    for (var i = 0; i < SPOT_N; i++) coords.push({ lat: SPOTS[i].lat, lon: SPOTS[i].lon });
-    return coords;
-  }
   function forecastUrl(coords) {
     var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
     var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
@@ -316,7 +424,11 @@
     var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
     return 'https://marine-api.open-meteo.com/v1/marine?latitude=' + la + '&longitude=' + lo + '&hourly=' + MA_HOURLY + '&forecast_days=10&timezone=Asia%2FSeoul';
   }
-  /* 15–30일 구간: GFS 앙상블(control: suffix 없는 기본 필드) 720시간 스티치 */
+  function airQualityUrl(coords) {
+    var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
+    var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
+    return 'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=' + la + '&longitude=' + lo + '&hourly=' + AQ_HOURLY + '&forecast_days=5&timezone=Asia%2FSeoul';
+  }
   function ensembleUrl(coords) {
     var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
     var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
@@ -326,6 +438,7 @@
   function ensemblePointUrl(lat, lon) {
     return 'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) + '&hourly=wind_speed_10m,wind_direction_10m,temperature_2m,precipitation&forecast_days=30&models=gfs_seamless&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
   }
+
   function fetchJson(url, timeoutMs) {
     var ctl = new AbortController();
     var t = setTimeout(function () { ctl.abort(); }, timeoutMs || 30000);
@@ -335,162 +448,225 @@
       return r.json();
     }, function (err) { clearTimeout(t); throw err; });
   }
+
   function toF32(arr) {
+    if (!arr) return new Float32Array(0);
     var o = new Float32Array(arr.length);
     for (var i = 0; i < arr.length; i++) { var v = arr[i]; o[i] = (v == null) ? NaN : +v; }
     return o;
   }
-  function processFcPoint(h) {
+  function newFcPoint(h) {
+    var wc = new Uint8Array(0);
+    if (h.weather_code) { wc = new Uint8Array(h.weather_code.length); for (var i = 0; i < wc.length; i++) { var v = h.weather_code[i]; wc[i] = (v == null) ? 255 : v; } }
     return {
       ws: toF32(h.wind_speed_10m), wd: toF32(h.wind_direction_10m), wg: toF32(h.wind_gusts_10m),
-      t2: toF32(h.temperature_2m), pr: toF32(h.precipitation), pp: toF32(h.precipitation_probability),
-      wc: Uint8Array.from(h.weather_code || [], function (v) { return v == null ? 0 : v; })
+      t2: toF32(h.temperature_2m), pr: toF32(h.precipitation), pp: toF32(h.precipitation_probability), wc: wc,
+      cc: toF32(h.cloud_cover), msl: toF32(h.pressure_msl),
+      ws850: toF32(h.wind_speed_850hPa), wd850: toF32(h.wind_direction_850hPa),
+      ws500: toF32(h.wind_speed_500hPa), wd500: toF32(h.wind_direction_500hPa)
     };
   }
-  function processMaPoint(h) {
+  function newMaPoint(h) {
     return {
       wh: toF32(h.wave_height), wdir: toF32(h.wave_direction), wp: toF32(h.wave_period),
       sh: toF32(h.swell_wave_height), sdir: toF32(h.swell_wave_direction), sp: toF32(h.swell_wave_period),
       sst: toF32(h.sea_surface_temperature)
     };
   }
+  function newAqPoint(h) { return { pm10: toF32(h.pm10), pm25: toF32(h.pm2_5) }; }
 
-  var FC_GRID = { lats: GRID_LATS, lons: GRID_LONS, nlat: NLAT, nlon: NLON };
+  /* =========================================================
+   *  Dynamic viewport grid + view loading
+   * ========================================================= */
+  function computeView() {
+    var b = map.getBounds();
+    var sw = b.getSouthWest(), ne = b.getNorthEast();
+    var south = sw.lat, north = ne.lat, west = sw.lng, east = ne.lng;
+    if (east - west >= 350) { west = -180; east = 180; }
+    else {
+      if (west < -180) { west += 360; east += 360; }
+      if (east > 180) { west -= 360; east -= 360; }
+      west = Math.max(-180, west); east = Math.min(180, east);
+    }
+    south = Math.max(-80, south); north = Math.min(80, north);
+    if (north - south < 0.02) { var cl = (north + south) / 2; south = cl - 0.01; north = cl + 0.01; }
+    if (east - west < 0.02) { var cg = (east + west) / 2; west = cg - 0.01; east = cg + 0.01; }
+    var padLat = (north - south) * 0.08, padLon = (east - west) * 0.08;
+    var s2 = Math.max(-80, south - padLat), n2 = Math.min(80, north + padLat);
+    var w2 = Math.max(-180, west - padLon), e2 = Math.min(180, east + padLon);
+    var lats = [], lons = [], i;
+    for (i = 0; i < GRID_ROWS; i++) lats.push(round4(s2 + (n2 - s2) * i / (GRID_ROWS - 1)));
+    for (i = 0; i < GRID_COLS; i++) lons.push(round4(w2 + (e2 - w2) * i / (GRID_COLS - 1)));
 
-  function marineLastValid() {
+    var pLat = (north - south) * 0.05, pLon = (east - west) * 0.05;
+    var places = CATALOG.filter(function (p) {
+      return p.lat >= south - pLat && p.lat <= north + pLat && p.lon >= west - pLon && p.lon <= east + pLon;
+    });
+    places.sort(function (a, b2) { return a.prio - b2.prio; });
+    var coords = [];
+    for (var a = 0; a < GRID_ROWS; a++) for (var b3 = 0; b3 < GRID_COLS; b3++) coords.push({ lat: lats[a], lon: lons[b3] });
+    var gridN = coords.length;
+    places.forEach(function (p) { coords.push({ lat: p.lat, lon: p.lon }); });
+    var sig = lats.map(function (x) { return x.toFixed(3); }).join(',') + '|' + lons.map(function (x) { return x.toFixed(3); }).join(',') + '|' + places.map(function (p) { return p.id; }).join(',');
+    return { lats: lats, lons: lons, nlat: GRID_ROWS, nlon: GRID_COLS, gridN: gridN, coords: coords, places: places, sig: sig };
+  }
+
+  function scheduleViewLoad(delay) {
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(function () { loadView(false, false); }, delay == null ? 500 : delay);
+  }
+
+  function setViewLoading(on) {
+    if (!brandSub) return;
+    document.body.dataset.viewLoading = on ? '1' : '0';
+    if (on && data) {
+      brandSub.textContent = '이 지역 데이터 불러오는 중…';
+    } else {
+      updateBrand();
+    }
+  }
+
+  function marineLastValidOf(nd) {
     var res = {};
-    if (!data.ma) return res;
-    var keys = ['wh', 'wp', 'sh', 'sp', 'sst'], times = data.ma.times;
+    if (!nd.ma) return res;
+    var keys = ['wh', 'wp', 'sh', 'sp', 'sst'], times = nd.ma.times, gn = nd.gridN;
     for (var ki = 0; ki < keys.length; ki++) {
       var k = keys[ki], last = -1;
       for (var h = 0; h < times.length; h++) {
         var valid = 0;
-        for (var i = 0; i < GRID_N; i++) { var v = data.ma.points[i][k][h]; if (v === v) valid++; }
-        if (valid >= Math.max(3, GRID_N * 0.15)) last = h;
+        for (var i = 0; i < gn; i++) { var v = nd.ma.points[i][k][h]; if (v === v) valid++; }
+        if (valid >= Math.max(2, gn * 0.25)) last = h;
       }
       res[k] = last;
     }
     return res;
   }
-
-  function kstNowString() {
-    var s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }); // 'YYYY-MM-DD HH:MM:SS'
-    var d = s.slice(0, 10), hm = s.slice(11, 16);
-    var h = +hm.slice(0, 2), m = +hm.slice(3, 5);
-    if (m >= 50) { h += 1; if (h >= 24) h = 0; }
-    return d + 'T' + pad2(h) + ':00';
-  }
-  function findNowHour() {
-    var s = kstNowString();
-    var idx = data.times.indexOf(s);
-    if (idx >= 0) return idx;
-    for (var i = 0; i < data.times.length; i++) if (data.times[i] >= s) return i;
-    return 0;
-  }
-
-  var fieldCache = new Map();
-  var uvCache = new Map();
-  var pointCache = new Map();
-
-  function loadAll(isRefresh) {
-    if (!isRefresh) showLoader(true, '제주 전역 바람·파도 데이터를 불러오는 중…');
-    if (refreshBtn) refreshBtn.classList.add('spinning');
-    var coords = buildCoords();
-    var fcReq = fetchJson(forecastUrl(coords), 35000);
-    var maReq = fetchJson(marineUrl(coords), 35000).catch(function (err) { console.warn('marine fetch failed', err); return null; });
-
-    return Promise.all([fcReq, maReq]).then(function (res) {
-      var fcRaw = res[0], maRaw = res[1];
-      var fcList = Array.isArray(fcRaw) ? fcRaw : [fcRaw];
-      if (fcList.length !== coords.length) throw new Error('예보 응답 개수가 맞지 않습니다 (' + fcList.length + '/' + coords.length + ')');
-      var times = fcList[0].hourly.time;
-      var fcPoints = fcList.map(function (p) { return processFcPoint(p.hourly); });
-
-      var ma = null;
-      if (maRaw) {
-        var maList = Array.isArray(maRaw) ? maRaw : [maRaw];
-        if (maList.length === coords.length) {
-          ma = { times: maList[0].hourly.time, points: maList.map(function (p) { return processMaPoint(p.hourly); }) };
-        }
+  function aqLastValidOf(nd) {
+    var res = {};
+    if (!nd.aq) return res;
+    var keys = ['pm10', 'pm25'], times = nd.aq.times, gn = nd.gridN;
+    for (var ki = 0; ki < keys.length; ki++) {
+      var k = keys[ki], last = -1;
+      for (var h = 0; h < times.length; h++) {
+        var valid = 0;
+        for (var i = 0; i < gn; i++) { var v = nd.aq.points[i][k][h]; if (v === v) valid++; }
+        if (valid >= Math.max(2, gn * 0.25)) last = h;
       }
-      fieldCache.clear(); uvCache.clear(); pointCache.clear();
-
-      data = { times: times, fc: fcPoints, ma: ma, maMap: ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null, maLast: null, fcLast: null, ensStatus: 'pending', splitHour: times.length, _ensRetried: false };
-      data.maLast = marineLastValid();
-      data.fcLast = computeFcLast();
-      data.nowIdx = findNowHour();
-
-      if (refreshBtn) refreshBtn.classList.remove('spinning');
-      afterLoad(isRefresh);
-    }).catch(function (err) {
-      console.error('load failed', err);
-      if (refreshBtn) refreshBtn.classList.remove('spinning');
-      showLoaderError(err);
-    });
-  }
-
-  function afterLoad(isRefresh) {
-    state.hour = data.nowIdx;
-    hourSlider.max = String(data.times.length - 1);
-    hourSlider.value = String(state.hour);
-    var pct0 = data.times.length > 1 ? (state.hour / (data.times.length - 1)) * 100 : 0;
-    hourSlider.style.setProperty('--p', pct0.toFixed(2) + '%');
-    updateBrand();
-    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(data.times.length / 24) + '일)';
-
-    if (!isRefresh) {
-      fitJeju();
-      initBadges();
-    } else {
-      setDetail(null);
+      res[k] = last;
     }
-    buildDayPills();
-    buildSubChips();
-    updateLayerChips();
-    updateTimeUI();
-    updateLegend();
-    updateLayoutVars();
-    resizeCanvases();
-    updateBadges();
-    startParticlesLoop();
-    showLoader(false);
-    setTimeout(function () { loadEnsemble(!!isRefresh); }, 300);
-    if (!data.ma) toast('파도 예보를 불러오지 못해 바람·기온만 표시합니다', 3800);
-    else if (data.maLast.wh >= 0 && data.maLast.wh < data.ma.times.length - 1) {
-      var lastT = data.ma.times[data.maLast.wh];
-      var days = Math.floor((data.maLast.wh + 1) / 24);
-      if (days < 10) console.info('marine coverage ends', lastT);
-    }
+    return res;
   }
-
-  function updateBrand() {
-    if (!data) return;
-    var parts = [Math.round(data.times.length / 24) + '일 ' + data.times.length + '시간'];
-    if (data.ma) parts.push('파도 ' + Math.round(data.ma.times.length / 24) + '일');
-    if (data.ensStatus === 'loading') parts.push('중장기 불러오는 중…');
-    else if (data.ensStatus === 'failed') parts.push('중장기 없음');
-    else if (data.ensStatus === 'ready') parts.push('15일~ 앙상블');
-    parts.push('Open-Meteo');
-    brandSub.textContent = parts.join(' · ');
-  }
-
-  function computeFcLast() {
-    var res = {}, keys = ['ws', 'wd', 'wg', 't2', 'pr', 'pp'], T = data.times.length;
+  function computeFcLastOf(nd) {
+    var res = {}, keys = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
+    var T = nd.times.length, gn = nd.gridN;
     for (var ki = 0; ki < keys.length; ki++) {
       var k = keys[ki], last = -1;
       for (var h = T - 1; h >= 0; h--) {
         var valid = 0;
-        for (var i = 0; i < GRID_N; i++) { var v = data.fc[i][k][h]; if (v === v) valid++; }
-        if (valid >= Math.max(3, GRID_N * 0.15)) { last = h; break; }
+        for (var i = 0; i < gn; i++) { var arr = nd.points[i][k]; var v = arr ? arr[h] : NaN; if (v === v) valid++; }
+        if (valid >= Math.max(2, gn * 0.25)) { last = h; break; }
       }
       res[k] = last;
     }
     return res;
   }
 
-  /* 15–30일 장기 앙상블은 화면이 뜬 뒤 백그라운드로 불러와 이어 붙인다.
-     Open-Meteo 무료 한도를 아끼기 위해 같은 날 시작하는 30일 앙상블은 IndexedDB 에 3시간 캐시한다. */
-  function ensCacheKey() { return 'ens720:' + (data && data.times ? data.times[0] : ''); }
+  function loadView(isInitial, force) {
+    if (!map) return;
+    var v = computeView();
+    if (!force && data && data.viewSig === v.sig) return;
+    var seq = ++viewSeq;
+    clearTimeout(ensTimer);
+    if (isInitial && !data) showLoader(true, '바람·파도 데이터를 불러오는 중…');
+    else setViewLoading(true);
+
+    var coords = v.coords;
+    var fcReq = fetchJson(forecastUrl(coords), 40000);
+    var maReq = fetchJson(marineUrl(coords), 40000).catch(function (e) { console.warn('marine fetch failed', e); return null; });
+    var aqReq = fetchJson(airQualityUrl(coords), 30000).catch(function (e) { console.warn('aq fetch failed', e); return null; });
+
+    Promise.all([fcReq, maReq, aqReq]).then(function (res) {
+      if (seq !== viewSeq) return;
+      var fcRaw = res[0], maRaw = res[1], aqRaw = res[2];
+      var fcList = Array.isArray(fcRaw) ? fcRaw : [fcRaw];
+      if (fcList.length !== coords.length) throw new Error('예보 응답 개수가 맞지 않습니다 (' + fcList.length + '/' + coords.length + ')');
+      var times = fcList[0].hourly.time;
+      var fcPoints = fcList.map(function (p) { return newFcPoint(p.hourly); });
+      var ma = null;
+      if (maRaw) {
+        var maList = Array.isArray(maRaw) ? maRaw : [maRaw];
+        if (maList.length === coords.length) ma = { times: maList[0].hourly.time, points: maList.map(function (p) { return newMaPoint(p.hourly); }) };
+      }
+      var aq = null;
+      if (aqRaw) {
+        var aqList = Array.isArray(aqRaw) ? aqRaw : [aqRaw];
+        if (aqList.length === coords.length) aq = { times: aqList[0].hourly.time, points: aqList.map(function (p) { return newAqPoint(p.hourly); }) };
+      }
+      var nd = {
+        times: times, points: fcPoints, gridLats: v.lats, gridLons: v.lons, nlat: v.nlat, nlon: v.nlon, gridN: v.gridN,
+        places: v.places.map(function (pl, i) { return { place: pl, pIdx: v.gridN + i }; }),
+        ma: ma, aq: aq, viewSig: v.sig, ready: true,
+        ensStatus: 'pending', splitHour: times.length, maLast: null, fcLast: null, aqLast: null,
+        _ensRetried: false, _maMap: null, _aqMap: null
+      };
+      nd._maMap = ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null;
+      nd._aqMap = aq ? new Map(aq.times.map(function (t, i) { return [t, i]; })) : null;
+      nd.maLast = marineLastValidOf(nd);
+      nd.aqLast = aqLastValidOf(nd);
+      nd.fcLast = computeFcLastOf(nd);
+      applyViewData(nd, isInitial, force);
+    }).catch(function (err) {
+      if (seq !== viewSeq) return;
+      console.error('view load failed', err);
+      setViewLoading(false);
+      if (!data) showLoaderError(err);
+      else toast('이 지역 예보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.', 3200);
+    });
+  }
+
+  function applyViewData(nd, isInitial, forceEns) {
+    data = nd;
+    data.nowIdx = findNowHourIn(nd.times);
+    if (state.wantHour == null) state.wantHour = data.nowIdx;
+    state.hour = clamp(state.wantHour, 0, nd.times.length - 1);
+    fieldCache.clear(); uvCache.clear(); pointCache.clear();
+    hourSlider.max = String(nd.times.length - 1);
+    hourSlider.value = String(state.hour);
+    setSliderPct(state.hour);
+    document.body.dataset.viewSig = nd.viewSig;
+    document.body.dataset.viewReady = String(++viewReadySeq);
+
+    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(nd.times.length / 24) + '일)';
+    dayGroups = dayGroupsOf();
+    buildDayPills();
+    setBadges(nd.places);
+    buildSubChips(); updateLayerChips(); updateDrawerUI();
+    updateBrand();
+    updateTimeUI(); updateLegend(); updateLayoutVars();
+    resizeCanvases();
+    updateBadges();
+    updateDockNow();
+
+    if (state.detail) {
+      if (state.detail.placeId) {
+        var still = nd.places.some(function (pl) { return pl.place.id === state.detail.placeId; });
+        if (!still) setDetail(null); else renderDetail();
+      } else if (!state.detail.loading && !state.detail.error) {
+        renderDetail();
+      }
+    }
+    setViewLoading(false);
+    showLoader(false);
+
+    clearTimeout(ensTimer);
+    var cur = data;
+    ensTimer = setTimeout(function () { if (data === cur) loadEnsemble(!!forceEns); }, isInitial ? 400 : 1200);
+  }
+
+  /* =========================================================
+   *  15–30일 앙상블 (IndexedDB 캐시, 3시간 TTL)
+   * ========================================================= */
+  function ensCacheKeyFor(d) { return 'ens720:' + d.times[0] + ':' + d.viewSig; }
 
   function idbOpen() {
     return new Promise(function (resolve, reject) {
@@ -521,22 +697,18 @@
       });
     });
   }
-
-  function extractEnsemble(list) {
-    var times = list[0].hourly.time, H = times.length, points = [];
-    for (var i = 0; i < list.length; i++) {
-      var h = list[i].hourly;
-      points.push({
-        ws: ensF32(h.wind_speed_10m, H), wd: ensF32(h.wind_direction_10m, H),
-        t2: ensF32(h.temperature_2m, H), pr: ensF32(h.precipitation, H)
-      });
-    }
-    return { times: times, packed: points };
-  }
   function ensF32(arr, H) {
     var o = new Float32Array(H);
     for (var k = 0; k < H; k++) { var v = arr ? arr[k] : null; o[k] = (v == null) ? NaN : +v; }
     return o;
+  }
+  function extractEnsemble(list) {
+    var times = list[0].hourly.time, H = times.length, points = [];
+    for (var i = 0; i < list.length; i++) {
+      var h = list[i].hourly;
+      points.push({ ws: ensF32(h.wind_speed_10m, H), wd: ensF32(h.wind_direction_10m, H), t2: ensF32(h.temperature_2m, H), pr: ensF32(h.precipitation, H) });
+    }
+    return { times: times, packed: points };
   }
 
   function loadEnsemble(force) {
@@ -544,24 +716,28 @@
     data.ensStatus = 'loading';
     updateBrand();
     var curData = data;
-    var key = ensCacheKey();
+    var key = ensCacheKeyFor(data);
     var start = data.times[0];
+    var wantPts = data.points.length;
 
     function useCache() {
       return idbGet(key).then(function (c) {
         if (data !== curData || !c) return false;
-        if (c.start !== start || !c.times || c.times.length < 720 || !c.points || c.points.length !== ALL_N) return false;
+        if (c.start !== start || !c.times || c.times.length < 720 || !c.points || c.points.length !== wantPts) return false;
         if (!force && (Date.now() - c.stamp) > 3 * 3600 * 1000) return false;
         mergeEnsemble({ times: c.times, packed: c.points });
         return true;
       }, function () { return false; });
     }
     function fetchNet() {
-      var coords = buildCoords();
-      return fetchJson(ensembleUrl(coords), 90000).then(function (raw) {
+      // rebuild coords in same order as data.points (grid then places)
+      var c2 = [];
+      for (var a = 0; a < data.nlat; a++) for (var b = 0; b < data.nlon; b++) c2.push({ lat: data.gridLats[a], lon: data.gridLons[b] });
+      data.places.forEach(function (pl) { c2.push({ lat: pl.place.lat, lon: pl.place.lon }); });
+      return fetchJson(ensembleUrl(c2), 90000).then(function (raw) {
         if (data !== curData) return true;
         var list = Array.isArray(raw) ? raw : [raw];
-        if (list.length !== coords.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + coords.length + ')');
+        if (list.length !== c2.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + c2.length + ')');
         var norm = extractEnsemble(list);
         idbSet(key, { stamp: Date.now(), start: start, times: norm.times, points: norm.packed }).catch(function () {});
         mergeEnsemble(norm);
@@ -577,7 +753,7 @@
       if (data.ensStatus === 'loading') {
         data.ensStatus = 'failed';
         updateBrand();
-        toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3800);
+        toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3600);
         if (!data._ensRetried) {
           data._ensRetried = true;
           setTimeout(function () { if (data === curData) loadEnsemble(false); }, 25000);
@@ -587,7 +763,7 @@
   }
 
   function mergeEnsemble(norm) {
-    var baseH = data.times.length; // 지금은 14일 = 336시간
+    var baseH = data.times.length; // 14일 = 336시간
     var ensTimes = norm.times;
     var idxMap = new Map();
     for (var j = 0; j < ensTimes.length; j++) idxMap.set(ensTimes[j], j);
@@ -598,109 +774,137 @@
     var mapIdx = new Int32Array(N); mapIdx.fill(-1);
     for (var h2 = baseH; h2 < N; h2++) { var ej = idxMap.get(newTimes[h2]); if (ej !== undefined) mapIdx[h2] = ej; }
 
-    for (var i = 0; i < ALL_N; i++) {
-      var p = data.fc[i];
-      var ep = norm.packed[i];
-      var nws = new Float32Array(N), nwd = new Float32Array(N), nwg = new Float32Array(N), nt2 = new Float32Array(N), npr = new Float32Array(N), npp = new Float32Array(N);
-      nwg.fill(NaN); npp.fill(NaN);
+    var pts = data.points;
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i], ep = norm.packed[i];
+      var np = {};
+      for (var ki = 0; ki < FC_KEYS.length; ki++) {
+        var kk = FC_KEYS[ki];
+        var arr = new Float32Array(N); arr.fill(NaN);
+        if (p[kk] && p[kk].length) arr.set(p[kk]);
+        np[kk] = arr;
+      }
       var nwc = new Uint8Array(N); nwc.fill(255);
-      nws.set(p.ws); nwd.set(p.wd); nwg.set(p.wg); nt2.set(p.t2); npr.set(p.pr); npp.set(p.pp); nwc.set(p.wc);
+      if (p.wc && p.wc.length) nwc.set(p.wc);
       for (var h3 = baseH; h3 < N; h3++) {
         var m = mapIdx[h3]; if (m < 0) continue;
-        var a = ep.ws[m]; if (a === a) nws[h3] = a;
-        var b = ep.wd[m]; if (b === b) nwd[h3] = b;
-        var c = ep.t2[m]; if (c === c) nt2[h3] = c;
-        var d = ep.pr[m]; if (d === d) npr[h3] = d;
+        var a = ep.ws[m]; if (a === a) np.ws[h3] = a;
+        var b = ep.wd[m]; if (b === b) np.wd[h3] = b;
+        var c = ep.t2[m]; if (c === c) np.t2[h3] = c;
+        var d = ep.pr[m]; if (d === d) np.pr[h3] = d;
       }
-      data.fc[i] = { ws: nws, wd: nwd, wg: nwg, t2: nt2, pr: npr, pp: npp, wc: nwc };
+      np.wc = nwc;
+      pts[i] = np;
     }
     data.times = newTimes;
     data.splitHour = baseH;
     data.ensStatus = 'ready';
-    data.fcLast = computeFcLast();
-    fieldCache.clear(); uvCache.clear(); pointCache.clear();
+    data.fcLast = computeFcLastOf(data);
+    fieldCache.clear(); uvCache.clear();
 
+    state.hour = clamp(state.wantHour != null ? state.wantHour : state.hour, 0, N - 1);
     hourSlider.max = String(N - 1);
+    if (!state.radarOn) { hourSlider.value = String(state.hour); setSliderPct(state.hour); }
+    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(N / 24) + '일)';
     dayGroups = dayGroupsOf();
     buildDayPills();
-    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(N / 24) + '일)';
     updateBrand();
-    updateTimeUI();
-    updateLegend();
-    scheduleHeat();
-    updateBadges();
-    if (state.detail) {
-      if (state.detail.spotIdx < 0 && !state.detail.loading && !state.detail.error) {
-        openCoordDetail(state.detail.lat, state.detail.lon);
-      } else {
-        renderDetail();
-      }
-    }
+    updateTimeUI(); updateLegend();
+    scheduleHeat(); scheduleIsobar();
+    updateBadges(); updateDockNow();
+    if (state.detail) renderDetail();
   }
 
-  function showLoader(show, text) {
-    if (text) loaderText.textContent = text;
-    if (show) { retryBtn.hidden = true; loaderEl.classList.remove('hidden'); }
-    else loaderEl.classList.add('hidden');
-  }
-  function showLoaderError(err) {
-    loaderEl.classList.remove('hidden');
-    loaderText.textContent = '데이터를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
-    retryBtn.hidden = false;
-    console.error(err);
+  /* =========================================================
+   *  Field sampling (dynamic grid)
+   * ========================================================= */
+  function fcFieldKeys(varKey) {
+    var vdef = VARS[varKey];
+    if (varKey === 'wind_speed') { var a = ALT_INFO[state.alt] || ALT_INFO['10m']; return { key: a.ws, dirKey: a.wd }; }
+    if (varKey === 'wind_gust') { if (state.alt !== '10m') return null; return { key: 'wg', dirKey: 'wd' }; }
+    if (varKey === 'precip_acc') return { key: 'pr', dirKey: null };
+    return { key: vdef.key, dirKey: vdef.dirKey || null };
   }
 
   function marineHourIndex(hour) {
     if (!data || !data.ma) return -1;
     var h = (hour == null) ? state.hour : hour;
     var t = data.times[h];
-    var i = data.maMap.get(t);
+    var i = data._maMap.get(t);
+    return i === undefined ? -1 : i;
+  }
+  function aqHourIndex(hour) {
+    if (!data || !data.aq) return -1;
+    var h = (hour == null) ? state.hour : hour;
+    var t = data.times[h];
+    var i = data._aqMap.get(t);
+    return i === undefined ? -1 : i;
+  }
+  function maIdxForTime(t) {
+    if (!data || !data.ma) return -1;
+    var i = data._maMap.get(t);
     return i === undefined ? -1 : i;
   }
 
-  /* =========================================================
-   *  Field sampling
-   * ========================================================= */
   function getField(varKey, hour) {
     if (!data) return null;
     var vdef = VARS[varKey];
-    var ck = varKey + ':' + hour;
+    var ck = varKey + '|' + state.alt + '|' + hour;
     if (fieldCache.has(ck)) return fieldCache.get(ck);
-    var out = null;
+    var out = null, gn = data.gridN, i, v, valid;
+    var grid = { lats: data.gridLats, lons: data.gridLons, nlat: data.nlat, nlon: data.nlon };
     if (vdef.src === 'fc') {
-      var values = new Float32Array(GRID_N), valid = 0;
-      for (var i = 0; i < GRID_N; i++) {
-        var v = data.fc[i][vdef.key][hour];
-        values[i] = v;
-        if (v === v) valid++;
+      var keys = fcFieldKeys(varKey);
+      if (keys) {
+        var values = new Float32Array(gn); valid = 0;
+        if (varKey === 'precip_acc') {
+          for (i = 0; i < gn; i++) { v = accSum(data.points[i].pr, hour); values[i] = v; if (v === v) valid++; }
+        } else {
+          for (i = 0; i < gn; i++) { var arr = data.points[i][keys.key]; v = arr ? arr[hour] : NaN; values[i] = v; if (v === v) valid++; }
+        }
+        if (valid >= Math.max(2, gn * 0.25)) out = { values: values, grid: grid };
       }
-      if (valid > 0) out = { values: values, grid: FC_GRID };
-    } else {
+    } else if (vdef.src === 'ma') {
       var mi = marineHourIndex(hour);
       if (mi >= 0 && data.ma) {
-        var mv = new Float32Array(GRID_N), mvalid = 0;
-        for (var j = 0; j < GRID_N; j++) {
-          var w = data.ma.points[j][vdef.key][mi];
-          mv[j] = w;
-          if (w === w) mvalid++;
-        }
-        if (mvalid >= Math.max(3, GRID_N * 0.15)) out = { values: mv, grid: FC_GRID };
+        var mv = new Float32Array(gn); valid = 0;
+        for (i = 0; i < gn; i++) { var mp = data.ma.points[i]; v = mp ? mp[vdef.key][mi] : NaN; mv[i] = v; if (v === v) valid++; }
+        if (valid >= Math.max(2, gn * 0.25)) out = { values: mv, grid: grid };
+      }
+    } else if (vdef.src === 'aq') {
+      var qi = aqHourIndex(hour);
+      if (qi >= 0 && data.aq) {
+        var av = new Float32Array(gn); valid = 0;
+        for (i = 0; i < gn; i++) { var ap = data.aq.points[i]; v = ap ? ap[vdef.key][qi] : NaN; av[i] = v; if (v === v) valid++; }
+        if (valid >= Math.max(2, gn * 0.25)) out = { values: av, grid: grid };
       }
     }
-    if (fieldCache.size > 120) fieldCache.clear();
+    if (fieldCache.size > 200) fieldCache.clear();
     fieldCache.set(ck, out);
     return out;
   }
 
-  function sampleGrid(values, lat, lon) {
-    var fy = (lat - GRID_LATS[0]) / (GRID_LATS[1] - GRID_LATS[0]);
-    fy = fy < 0 ? 0 : fy > NLAT - 1 ? NLAT - 1 : fy;
-    var fx = (lon - GRID_LONS[0]) / (GRID_LONS[1] - GRID_LONS[0]);
-    fx = fx < 0 ? 0 : fx > NLON - 1 ? NLON - 1 : fx;
+  function getRawFcField(key, hour) {
+    if (!data) return null;
+    var ck = 'raw:' + key + ':' + hour;
+    if (fieldCache.has(ck)) return fieldCache.get(ck);
+    var out = null, gn = data.gridN, values = new Float32Array(gn), valid = 0;
+    for (var i = 0; i < gn; i++) { var arr = data.points[i][key]; var v = arr ? arr[hour] : NaN; values[i] = v; if (v === v) valid++; }
+    if (valid >= Math.max(2, gn * 0.25)) out = { values: values, grid: { lats: data.gridLats, lons: data.gridLons, nlat: data.nlat, nlon: data.nlon } };
+    fieldCache.set(ck, out);
+    return out;
+  }
+
+  function sampleFieldAt(field, lat, lon) {
+    if (!field) return NaN;
+    var g = field.grid, values = field.values;
+    var nlat = g.nlat, nlon = g.nlon, lats = g.lats, lons = g.lons;
+    var fy = (lat - lats[0]) / (lats[1] - lats[0]); fy = fy < 0 ? 0 : fy > nlat - 1 ? nlat - 1 : fy;
+    var fx = (lon - lons[0]) / (lons[1] - lons[0]); fx = fx < 0 ? 0 : fx > nlon - 1 ? nlon - 1 : fx;
     var y0 = fy | 0, x0 = fx | 0;
-    var y1 = y0 + 1 < NLAT ? y0 + 1 : y0, x1 = x0 + 1 < NLON ? x0 + 1 : x0;
+    var y1 = y0 + 1 < nlat ? y0 + 1 : y0, x1 = x0 + 1 < nlon ? x0 + 1 : x0;
     var ty = fy - y0, tx = fx - x0;
-    var i00 = y0 * NLON + x0, i10 = y0 * NLON + x1, i01 = y1 * NLON + x0, i11 = y1 * NLON + x1;
+    var i00 = y0 * nlon + x0, i10 = y0 * nlon + x1, i01 = y1 * nlon + x0, i11 = y1 * nlon + x1;
     var v00 = values[i00], v10 = values[i10], v01 = values[i01], v11 = values[i11];
     if (v00 === v00 && v10 === v10 && v01 === v01 && v11 === v11) {
       return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
@@ -714,21 +918,22 @@
   }
 
   function getUV(hour) {
-    var c = uvCache.get(hour);
-    if (c) return c;
-    var u = new Float32Array(GRID_N), v = new Float32Array(GRID_N);
-    for (var i = 0; i < GRID_N; i++) {
-      var p = data.fc[i], sp = p.ws[hour], d = p.wd[hour];
-      if (sp === sp && d === d) {
-        var r = d * Math.PI / 180;
-        u[i] = -sp * Math.sin(r);
-        v[i] = -sp * Math.cos(r);
-      }
+    var ck = state.alt + ':' + hour;
+    if (uvCache.has(ck)) return uvCache.get(ck);
+    if (!data) return { u: new Float32Array(0), v: new Float32Array(0) };
+    var a = ALT_INFO[state.alt] || ALT_INFO['10m'];
+    var gn = data.gridN;
+    var u = new Float32Array(gn), v = new Float32Array(gn);
+    for (var i = 0; i < gn; i++) {
+      var p = data.points[i];
+      var spArr = p[a.ws], dArr = p[a.wd];
+      var sp = spArr ? spArr[hour] : NaN, d = dArr ? dArr[hour] : NaN;
+      if (sp === sp && d === d) { var r = d * Math.PI / 180; u[i] = -sp * Math.sin(r); v[i] = -sp * Math.cos(r); }
     }
-    c = { u: u, v: v };
-    if (uvCache.size > 40) uvCache.clear();
-    uvCache.set(hour, c);
-    return c;
+    var out = { u: u, v: v };
+    if (uvCache.size > 80) uvCache.clear();
+    uvCache.set(ck, out);
+    return out;
   }
 
   /* =========================================================
@@ -754,7 +959,7 @@
   }
 
   function drawHeat() {
-    if (!data || !heatCanvas || !heatCanvas2d) return;
+    if (!data || !heatCanvas || !heatCtx) return;
     var size = map.getSize();
     var W = size.x, H = size.y;
     if (!W || !H) return;
@@ -765,14 +970,16 @@
       heatCanvas.style.width = W + 'px';
       heatCanvas.style.height = H + 'px';
     }
-    var ctx = heatCanvas2d;
+    var ctx = heatCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
+    if (state.radarOn) return;
 
     var vdef = VARS[state.varKey];
     var field = getField(state.varKey, state.hour);
     if (!field) return;
-    var values = field.values;
+    var values = field.values, g = field.grid;
+    var nlat = g.nlat, nlon = g.nlon;
 
     var step = 5;
     var cw = Math.max(2, Math.ceil(W / step)), ch = Math.max(2, Math.ceil(H / step));
@@ -785,9 +992,9 @@
     var img = heatOffCtx.createImageData(cw, ch);
     var buf = img.data;
     var lut = getLUT(state.varKey);
-    var lat0 = GRID_LATS[0], lon0 = GRID_LONS[0];
-    var dLat = GRID_LATS[1] - GRID_LATS[0], dLon = GRID_LONS[1] - GRID_LONS[0];
-    var maxY = NLAT - 1, maxX = NLON - 1;
+    var lat0 = g.lats[0], lon0 = g.lons[0];
+    var dLat = g.lats[1] - g.lats[0], dLon = g.lons[1] - g.lons[0];
+    var maxY = nlat - 1, maxX = nlon - 1;
     var dom0 = vdef.domain[0], invSpan = 1 / (vdef.domain[1] - vdef.domain[0]);
 
     var ry0 = new Int32Array(ch), ry1 = new Int32Array(ch), rty = new Float32Array(ch);
@@ -805,7 +1012,7 @@
 
     var p = 0;
     for (j = 0; j < ch; j++) {
-      var base0 = ry0[j] * NLON, base1 = ry1[j] * NLON;
+      var base0 = ry0[j] * nlon, base1 = ry1[j] * nlon;
       var ty = rty[j], ty1 = 1 - ty;
       for (i = 0; i < cw; i++) {
         var tx = ctxs[i], tx1 = 1 - tx;
@@ -836,7 +1043,7 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(heatOff, 0, 0, cw, ch, 0, 0, cw * step, ch * step);
 
-    /* Wave layer: keep sea only — erase land (Jeju main island + islets) */
+    /* Wave layer: keep sea only around Jeju — erase island + islets */
     if (vdef.layer === 'wave') {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.fillStyle = '#000';
@@ -845,6 +1052,134 @@
       (window.JEJU_GEO.islets || []).forEach(function (ring) { addRingPath(ctx, ring); });
       ctx.fill('evenodd');
       ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  /* =========================================================
+   *  Pressure isobars (marching squares)
+   * ========================================================= */
+  var isoQueued = false;
+  function scheduleIsobar() {
+    if (isoQueued) return;
+    isoQueued = true;
+    requestAnimationFrame(function () { isoQueued = false; drawIsobars(); });
+  }
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function marchingSquares(F, cols, rows, L, step) {
+    var segs = [];
+    for (var r = 0; r < rows - 1; r++) {
+      for (var c = 0; c < cols - 1; c++) {
+        var i = r * cols + c;
+        var tl = F[i], tr = F[i + 1], bl = F[i + cols], br = F[i + cols + 1];
+        if (tl !== tl || tr !== tr || bl !== bl || br !== br) continue;
+        var bits = (tl >= L ? 1 : 0) | (tr >= L ? 2 : 0) | (br >= L ? 4 : 0) | (bl >= L ? 8 : 0);
+        if (bits === 0 || bits === 15) continue;
+        var x0 = c * step, y0 = r * step, x1 = x0 + step, y1 = y0 + step;
+        var topX = x0 + step * ((L - tl) / (tr - tl));
+        var botX = x0 + step * ((L - bl) / (br - bl));
+        var leftY = y0 + step * ((L - tl) / (bl - tl));
+        var rightY = y0 + step * ((L - tr) / (br - tr));
+        var T = [clampf(topX, x0, x1), y0], B = [clampf(botX, x0, x1), y1], Lf = [x0, clampf(leftY, y0, y1)], R = [x1, clampf(rightY, y0, y1)];
+        function push(a, b) { segs.push([a[0], a[1], b[0], b[1]]); }
+        var centerHigh = ((tl + tr + bl + br) / 4) >= L;
+        switch (bits) {
+          case 1: push(Lf, T); break;
+          case 2: push(T, R); break;
+          case 3: push(Lf, R); break;
+          case 4: push(R, B); break;
+          case 5: if (centerHigh) { push(T, R); push(Lf, B); } else { push(Lf, T); push(R, B); } break;
+          case 6: push(T, B); break;
+          case 7: push(Lf, B); break;
+          case 8: push(Lf, B); break;
+          case 9: push(T, B); break;
+          case 10: if (centerHigh) { push(Lf, T); push(R, B); } else { push(T, R); push(Lf, B); } break;
+          case 11: push(R, B); break;
+          case 12: push(Lf, R); break;
+          case 13: push(T, R); break;
+          case 14: push(Lf, T); break;
+        }
+      }
+    }
+    return segs;
+  }
+  function drawIsobars() {
+    if (!isobarCanvas || !isobarCtx) return;
+    var size = map.getSize();
+    var W = size.x, H = size.y;
+    if (!W || !H) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (isobarCanvas.width !== Math.round(W * dpr) || isobarCanvas.height !== Math.round(H * dpr)) {
+      isobarCanvas.width = Math.round(W * dpr);
+      isobarCanvas.height = Math.round(H * dpr);
+      isobarCanvas.style.width = W + 'px';
+      isobarCanvas.style.height = H + 'px';
+    }
+    var ctx = isobarCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!state.isobarsOn || !data) return;
+    var mslField = getRawFcField('msl', state.hour);
+    if (!mslField) return;
+
+    var step = 6;
+    var cols = Math.ceil(W / step) + 1, rows = Math.ceil(H / step) + 1;
+    var F = new Float32Array(cols * rows);
+    var minP = Infinity, maxP = -Infinity, r, c;
+    var rowLats = new Float32Array(rows), colLons = new Float32Array(cols);
+    for (r = 0; r < rows; r++) rowLats[r] = map.containerPointToLatLng([W / 2, r * step]).lat;
+    for (c = 0; c < cols; c++) colLons[c] = map.containerPointToLatLng([c * step, H / 2]).lng;
+    for (r = 0; r < rows; r++) {
+      for (c = 0; c < cols; c++) {
+        var pv = sampleFieldAt(mslField, rowLats[r], colLons[c]);
+        F[r * cols + c] = pv;
+        if (pv === pv) { if (pv < minP) minP = pv; if (pv > maxP) maxP = pv; }
+      }
+    }
+    if (!(maxP > minP) || minP === Infinity) return;
+    var range = maxP - minP;
+    var interval = range > 44 ? 8 : range > 18 ? 4 : 2;
+    var first = Math.ceil(minP / interval) * interval;
+    var levels = [];
+    for (var lv = first; lv < maxP; lv += interval) {
+      var segs = marchingSquares(F, cols, rows, lv, step);
+      if (segs.length) levels.push({ lv: lv, segs: segs });
+    }
+    if (!levels.length) return;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(205,228,255,0.62)';
+    ctx.lineWidth = 1.25;
+    for (var li = 0; li < levels.length; li++) {
+      var sg = levels[li].segs;
+      ctx.beginPath();
+      for (var k = 0; k < sg.length; k++) { ctx.moveTo(sg[k][0], sg[k][1]); ctx.lineTo(sg[k][2], sg[k][3]); }
+      ctx.stroke();
+    }
+    ctx.font = '700 10px -apple-system, "Apple SD Gothic Neo", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (var lj = 0; lj < levels.length; lj++) {
+      var lvl = levels[lj].lv, sgs = levels[lj].segs;
+      var best = -1, bestD = Infinity;
+      for (var q = 0; q < sgs.length; q++) {
+        var mx = (sgs[q][0] + sgs[q][2]) / 2, my = (sgs[q][1] + sgs[q][3]) / 2;
+        var dd = Math.abs(mx - W / 2) + Math.abs(my - H * 0.42);
+        if (dd < bestD) { bestD = dd; best = q; }
+      }
+      if (best < 0) continue;
+      var lx = (sgs[best][0] + sgs[best][2]) / 2, ly = (sgs[best][1] + sgs[best][3]) / 2;
+      var txt = String(Math.round(lvl));
+      var tw = ctx.measureText(txt).width;
+      ctx.fillStyle = 'rgba(6,12,22,0.74)';
+      roundRectPath(ctx, lx - tw / 2 - 4, ly - 7, tw + 8, 14, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(226,240,255,0.94)';
+      ctx.fillText(txt, lx, ly + 0.5);
     }
   }
 
@@ -866,15 +1201,16 @@
     return { lat: ll.lat, lng: ll.lng, px: x, py: y, life: anywhere ? 0.5 + Math.random() * 2.9 : 1.1 + Math.random() * 2.3 };
   }
   function sampleUV(lat, lon, uv) {
-    var fy = (lat - GRID_LATS[0]) / (GRID_LATS[1] - GRID_LATS[0]);
-    fy = fy < 0 ? 0 : fy > NLAT - 1 ? NLAT - 1 : fy;
-    var fx = (lon - GRID_LONS[0]) / (GRID_LONS[1] - GRID_LONS[0]);
-    fx = fx < 0 ? 0 : fx > NLON - 1 ? NLON - 1 : fx;
+    if (!data) return [NaN, NaN];
+    var lats = data.gridLats, lons = data.gridLons, nlat = data.nlat, nlon = data.nlon;
+    var fy = (lat - lats[0]) / (lats[1] - lats[0]); fy = fy < 0 ? 0 : fy > nlat - 1 ? nlat - 1 : fy;
+    var fx = (lon - lons[0]) / (lons[1] - lons[0]); fx = fx < 0 ? 0 : fx > nlon - 1 ? nlon - 1 : fx;
     var y0 = fy | 0, x0 = fx | 0;
-    var y1 = y0 + 1 < NLAT ? y0 + 1 : y0, x1 = x0 + 1 < NLON ? x0 + 1 : x0;
+    var y1 = y0 + 1 < nlat ? y0 + 1 : y0, x1 = x0 + 1 < nlon ? x0 + 1 : x0;
     var ty = fy - y0, tx = fx - x0;
-    var i00 = y0 * NLON + x0, i10 = y0 * NLON + x1, i01 = y1 * NLON + x0, i11 = y1 * NLON + x1;
+    var i00 = y0 * nlon + x0, i10 = y0 * nlon + x1, i01 = y1 * nlon + x0, i11 = y1 * nlon + x1;
     var uu = uv.u, vv = uv.v;
+    if (!uu.length) return [NaN, NaN];
     var u = (uu[i00] * (1 - tx) + uu[i10] * tx) * (1 - ty) + (uu[i01] * (1 - tx) + uu[i11] * tx) * ty;
     var v = (vv[i00] * (1 - tx) + vv[i10] * tx) * (1 - ty) + (vv[i01] * (1 - tx) + vv[i11] * tx) * ty;
     return [u, v];
@@ -885,6 +1221,9 @@
     rafStarted = true;
     requestAnimationFrame(particleFrame);
   }
+  function clearParticleCanvas() {
+    if (particleCtx && pW && pH) particleCtx.clearRect(0, 0, pW, pH);
+  }
 
   function particleFrame(ts) {
     requestAnimationFrame(particleFrame);
@@ -892,9 +1231,9 @@
     var dt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) / 1000) : 0.016;
     lastFrameTs = ts;
     if (dt <= 0) return;
+    if (!state.particlesOn) return;
 
     var ctx = particleCtx;
-    /* fade previous trails */
     ctx.globalCompositeOperation = 'destination-out';
     var fade = 1 - Math.pow(0.925, dt * 60);
     ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
@@ -905,7 +1244,7 @@
 
     var uv = getUV(state.hour);
     var zoom = map.getZoom();
-    var SPEED = 560 * Math.pow(2, 10 - zoom); // stylised m per (m/s) per second, constant on screen
+    var SPEED = 560 * Math.pow(2, 10 - zoom);
     var M_DEG_LAT = 110540, rad = Math.PI / 180;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
@@ -952,66 +1291,90 @@
     positionCanvases();
     adjustParticleCount();
     drawHeat();
+    scheduleIsobar();
   }
 
   /* =========================================================
    *  Point badges
    * ========================================================= */
-  function initBadges() {
+  function setBadges(placeEntries) {
+    badges.forEach(function (b) { if (map.hasLayer(b.marker)) map.removeLayer(b.marker); });
     badges = [];
-    SPOTS.forEach(function (spot, i) {
-      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge" data-i="' + i + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
-      var m = L.marker([spot.lat, spot.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, zIndexOffset: Math.round(600 - spot.prio * 30) });
-      m.on('click', function (e) {
-        if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent);
-        openSpotDetail(i);
-      });
+    placeEntries.forEach(function (pl, idx) {
+      var place = pl.place;
+      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge" data-i="' + idx + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
+      var m = L.marker([place.lat, place.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, zIndexOffset: Math.round(600 - place.prio * 15) });
+      m.on('click', function (e) { if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent); openPlaceDetail(place.id); });
       m.addTo(map);
       var el = m.getElement().querySelector('.jw-badge');
-      (function (idx, elem) {
-        elem.addEventListener('click', function (ev) { ev.stopPropagation(); openSpotDetail(idx); });
-      })(i, el);
-      badges.push({ spot: spot, idx: i, marker: m, el: el, lastKey: '' });
+      (function (id, elem) { elem.addEventListener('click', function (ev) { ev.stopPropagation(); openPlaceDetail(id); }); })(place.id, el);
+      badges.push({ place: place, idx: idx, pIdx: pl.pIdx, marker: m, el: el, lastKey: '' });
     });
-    updateBadges();
   }
+  function placeById(id) {
+    if (!data) return null;
+    for (var i = 0; i < data.places.length; i++) if (data.places[i].place.id === id) return data.places[i];
+    return null;
+  }
+  function badgeVarKey() { return state.radarOn ? 'wind_speed' : state.varKey; }
 
-  function badgeValue(idx) {
-    var vdef = VARS[state.varKey];
-    var pi = GRID_N + idx;
+  function badgeValue(idx, varKey, hour) {
+    if (hour == null) hour = state.hour;
+    if (varKey == null) varKey = badgeVarKey();
+    var vdef = VARS[varKey];
+    var b = badges[idx];
+    if (!b) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+    var pIdx = b.pIdx;
     if (vdef.src === 'fc') {
-      var pt = data.fc[pi];
-      var raw = pt[vdef.key][state.hour];
-      var dir = vdef.dir ? pt[vdef.dir][state.hour] : null;
-      return { raw: raw, dir: dir, fmt: fmtVar(state.varKey, raw) };
+      var keys = fcFieldKeys(varKey);
+      if (!keys) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var pt = data.points[pIdx];
+      if (!pt) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var raw = (varKey === 'precip_acc') ? accSum(pt.pr, hour) : (pt[keys.key] ? pt[keys.key][hour] : NaN);
+      var dir = keys.dirKey && pt[keys.dirKey] ? pt[keys.dirKey][hour] : null;
+      return { raw: raw, dir: dir, fmt: fmtVar(varKey, raw) };
     }
-    var mi = marineHourIndex();
-    if (mi < 0 || !data.ma) return { raw: NaN, dir: null, fmt: fmtVar(state.varKey, NaN) };
-    var mp = data.ma.points[pi];
-    var mraw = mp[vdef.key][mi];
-    var mdir = vdef.dir ? mp[vdef.dir][mi] : null;
-    return { raw: mraw, dir: mdir, fmt: fmtVar(state.varKey, mraw) };
+    if (vdef.src === 'ma') {
+      var mi = marineHourIndex(hour);
+      if (mi < 0 || !data.ma) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var mp = data.ma.points[pIdx];
+      if (!mp) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var mraw = mp[vdef.key][mi];
+      var mdir = vdef.dirKey ? mp[vdef.dirKey][mi] : null;
+      return { raw: mraw, dir: mdir, fmt: fmtVar(varKey, mraw) };
+    }
+    if (vdef.src === 'aq') {
+      var qi = aqHourIndex(hour);
+      if (qi < 0 || !data.aq) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var ap = data.aq.points[pIdx];
+      if (!ap) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+      var araw = ap[vdef.key][qi];
+      return { raw: araw, dir: null, fmt: fmtVar(varKey, araw) };
+    }
+    return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
   }
 
   function updateBadges() {
     if (!data || !badges.length) return;
-    var vdef = VARS[state.varKey];
+    var vk = badgeVarKey();
+    var vdef = VARS[vk];
     var layer = vdef.layer;
     var hour = state.hour;
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
-      var val = badgeValue(b.idx);
-      var key = state.varKey + '|' + hour + '|' + state.units + '|' + val.fmt.n;
+      var val = badgeValue(i, vk, hour);
+      var key = vk + '|' + state.alt + '|' + hour + '|' + state.units + '|' + val.fmt.n + '|' + (val.dir === val.dir ? Math.round(val.dir) : '-');
       if (b.lastKey !== key) {
         var arrow = (val.dir != null && val.dir === val.dir)
           ? '<span class="b-arrow" style="transform:rotate(' + ((val.dir + 180) % 360).toFixed(0) + 'deg)">▲</span>'
           : '<span class="b-dot"></span>';
-        b.el.innerHTML = '<span class="b-name">' + b.spot.name + '</span>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
+        b.el.innerHTML = '<span class="b-name">' + escHtml(b.place.name) + '</span>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
         b.lastKey = key;
       }
       b.el.classList.toggle('l-wave', layer === 'wave');
       b.el.classList.toggle('l-temp', layer === 'temp');
-      b.el.classList.toggle('active', !!(state.detail && state.detail.spotIdx === b.idx));
+      b.el.classList.toggle('l-aq', layer === 'aq');
+      b.el.classList.toggle('active', !!(state.detail && state.detail.placeId === b.place.id));
     }
     layoutBadges();
   }
@@ -1022,7 +1385,6 @@
     badgeQueued = true;
     requestAnimationFrame(function () { badgeQueued = false; layoutBadges(); });
   }
-
   function layoutBadges() {
     if (!data || !badges.length) return;
     var size = map.getSize();
@@ -1033,11 +1395,11 @@
     var dockTop = H - dockH;
     var i;
     for (i = 0; i < badges.length; i++) badges[i].el.classList.remove('hidden-badge');
-    var order = badges.slice().sort(function (a, b) { return SPOTS[a.idx].prio - SPOTS[b.idx].prio; });
+    var order = badges.slice().sort(function (a, b) { return a.place.prio - b.place.prio; });
     var placed = [];
     for (var k = 0; k < order.length; k++) {
       var b = order[k];
-      var p = map.latLngToContainerPoint([b.spot.lat, b.spot.lon]);
+      var p = map.latLngToContainerPoint([b.place.lat, b.place.lon]);
       var w = b.el.offsetWidth || 78, h = b.el.offsetHeight || 22;
       var box = { x1: p.x - w / 2 - 3, x2: p.x + w / 2 + 3, y1: p.y - h - 10, y2: p.y + 6 };
       var inView = p.x >= 6 && p.x <= W - 6 && box.y1 >= topSafe + 2 && box.y2 <= dockTop - 2;
@@ -1052,28 +1414,28 @@
       else placed.push(box);
     }
   }
-
-  function markActiveBadge(idx) {
-    for (var i = 0; i < badges.length; i++) badges[i].el.classList.toggle('active', i === idx);
+  function markActiveBadge(id) {
+    for (var i = 0; i < badges.length; i++) badges[i].el.classList.toggle('active', badges[i].place.id === id);
   }
 
   /* =========================================================
-   *  Timeline UI
+   *  Timeline & dock UI
    * ========================================================= */
-  function dayGroupsOf() {
+  function dayGroupsOf() { return dayGroupsFor(data.times); }
+  function dayGroupsFor(times) {
     var groups = [];
-    for (var i = 0; i < data.times.length; i++) {
-      var key = data.times[i].slice(0, 10);
+    for (var i = 0; i < times.length; i++) {
+      var key = times[i].slice(0, 10);
       var g = groups[groups.length - 1];
       if (!g || g.key !== key) { g = { key: key, start: i, end: i }; groups.push(g); }
       g.end = i;
     }
     return groups;
   }
-  var dayGroups = [];
-
   function buildDayPills() {
+    if (!data) return;
     dayGroups = dayGroupsOf();
+    var split = data.splitHour || data.times.length;
     var html = '';
     for (var gi = 0; gi < dayGroups.length; gi++) {
       var g = dayGroups[gi];
@@ -1081,13 +1443,12 @@
       if (gi === 0) label = '오늘';
       else if (gi === 1) label = '내일';
       else label = '<b>' + (+g.key.slice(8, 10)) + '일</b>(' + dayOfWeek(g.key) + ')';
-      var longCls = (data.splitHour && g.start >= data.splitHour) ? ' long' : '';
+      var longCls = (g.start >= split) ? ' long' : '';
       html += '<button class="pill' + longCls + '" data-gi="' + gi + '">' + label + '</button>';
     }
     dayPills.innerHTML = html;
     updateDayPillsActive(true);
   }
-
   function updateDayPillsActive(instant) {
     if (!dayGroups.length) return;
     var cur = 0;
@@ -1106,24 +1467,32 @@
       }
     }
   }
-
+  function setSliderPct(val, max) {
+    var m = max == null ? (data ? data.times.length - 1 : 1) : max;
+    var pct = m > 0 ? (val / m) * 100 : 0;
+    hourSlider.style.setProperty('--p', pct.toFixed(2) + '%');
+  }
   function setHour(idx) {
     if (!data) return;
     idx = clamp(Math.round(idx), 0, data.times.length - 1);
     state.hour = idx;
+    state.wantHour = idx;
     hourSlider.value = String(idx);
-    var pct = data.times.length > 1 ? (idx / (data.times.length - 1)) * 100 : 0;
-    hourSlider.style.setProperty('--p', pct.toFixed(2) + '%');
+    setSliderPct(idx);
     updateDayPillsActive();
     updateTimeUI();
     updateLegend();
     scheduleHeat();
+    scheduleIsobar();
     updateBadges();
+    updateDockNow();
     if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
   }
-
   function updateTimeUI() {
     if (!data) return;
+    if (state.radarOn) { updateRadarUI(); return; }
+    dayPills.classList.remove('hide');
+    radarBar.hidden = true;
     var t = data.times[state.hour];
     timeMain.textContent = fmtFull(t);
     var diff = state.hour - data.nowIdx;
@@ -1135,37 +1504,222 @@
     }
     timeSub.textContent = sub + ' · Open-Meteo';
     if (longBadge) longBadge.hidden = !(data.splitHour && state.hour >= data.splitHour);
-    updateDockNow();
+  }
+
+  function updateBrand() {
+    if (!data) return;
+    var parts = [Math.round(data.times.length / 24) + '일 ' + data.times.length + '시간'];
+    if (data.ensStatus === 'loading') parts.push('중장기 …');
+    else if (data.ensStatus === 'ready') parts.push('앙상블');
+    else if (data.ensStatus === 'failed') parts.push('14일만');
+    if (data.ma) parts.push('파도 ' + Math.round(data.ma.times.length / 24) + '일');
+    brandSub.textContent = parts.join(' · ');
+    document.body.dataset.ensStatus = data.ensStatus || '';
   }
 
   function updateDockNow() {
-    var vdef = VARS[state.varKey];
+    if (!data || state.radarOn) return;
+    var vk = state.varKey;
+    var vdef = VARS[vk];
+    var label = vdef.label;
+    if (vk === 'wind_speed' && state.alt !== '10m') label = ALT_INFO[state.alt].label + ' 풍속';
+    if (vk === 'wind_gust' && state.alt !== '10m') { dockNow.innerHTML = '<b>–</b>고도별 돌풍 없음'; return; }
     var best = -Infinity, name = null, fmt = null;
-    for (var i = 0; i < SPOTS.length; i++) {
-      var b = badgeValue(i);
-      if (b.raw === b.raw && b.raw > best) { best = b.raw; name = SPOTS[i].name; fmt = b.fmt; }
+    for (var i = 0; i < badges.length; i++) {
+      var b = badgeValue(i, vk, state.hour);
+      if (b.raw === b.raw && b.raw > best) { best = b.raw; name = badges[i].place.name; fmt = b.fmt; }
     }
-    if (name && fmt) dockNow.innerHTML = '<b>' + fmt.n + ' ' + fmt.u + '</b>' + name + ' 최대 ' + vdef.label;
-    else dockNow.innerHTML = '<b>–</b>' + vdef.label + ' 자료 없음';
+    if (name && fmt) {
+      dockNow.innerHTML = '<b>' + fmt.n + ' ' + fmt.u + '</b>' + escHtml(name) + ' 최대 ' + escHtml(label);
+    } else {
+      var field = getField(vk, state.hour);
+      var c = map.getCenter();
+      var v = field ? sampleFieldAt(field, c.lat, c.lng) : NaN;
+      var f2 = fmtVar(vk, v);
+      dockNow.innerHTML = f2.n === '–' ? '<b>–</b>' + escHtml(label) + ' 자료 없음' : '<b>' + f2.n + ' ' + f2.u + '</b>지도 중심 ' + escHtml(label);
+    }
   }
 
+  /* Weather play / pause */
+  function startPlay() {
+    if (!data) return;
+    state.playing = true;
+    playBtn.textContent = '⏸';
+    playBtn.classList.add('playing');
+    playBtn.setAttribute('aria-label', '시간별 일시정지');
+    playTimer = setInterval(function () {
+      var n = state.hour + 1;
+      if (n >= data.times.length) n = 0;
+      setHour(n);
+    }, 620);
+  }
+  function stopPlay() {
+    state.playing = false;
+    clearInterval(playTimer); playTimer = null;
+    if (playBtn && !state.radarOn) {
+      playBtn.textContent = '▶';
+      playBtn.classList.remove('playing');
+      playBtn.setAttribute('aria-label', '시간별 재생');
+    }
+  }
+  function togglePlay() { if (state.playing) stopPlay(); else startPlay(); }
+
+  /* =========================================================
+   *  RainViewer radar
+   * ========================================================= */
+  function radarTicksHTML() {
+    var ticks = [10, 20, 30, 40, 50, 60, 70];
+    var html = '';
+    for (var i = 0; i < ticks.length; i++) {
+      var p = (ticks[i] / 70) * 100;
+      var style;
+      if (p > 97) style = 'left:' + p.toFixed(1) + '%;transform:translateX(-100%)';
+      else if (p < 3) style = 'left:' + p.toFixed(1) + '%;transform:none';
+      else style = 'left:' + p.toFixed(1) + '%;transform:translateX(-50%)';
+      html += '<span style="' + style + '">' + ticks[i] + '</span>';
+    }
+    return html;
+  }
+  function fetchRadar() {
+    if (state.radar.loaded || state.radar.loading) return Promise.resolve();
+    state.radar.loading = true;
+    return fetchJson('https://api.rainviewer.com/public/weather-maps.json', 20000).then(function (j) {
+      state.radar.loading = false;
+      var host = j.host || 'https://tilecache.rainviewer.com';
+      var r = j.radar || {};
+      var frames = [];
+      (r.past || []).forEach(function (f) { frames.push({ time: f.time, path: f.path, nowcast: false }); });
+      (r.nowcast || []).forEach(function (f) { frames.push({ time: f.time, path: f.path, nowcast: true }); });
+      if (!frames.length) throw new Error('레이더 프레임 없음');
+      state.radar.host = host;
+      state.radar.frames = frames;
+      state.radar.latestPast = Math.max(0, (r.past || []).length - 1);
+      state.radar.loaded = true;
+      state.radar.idx = state.radar.latestPast;
+      /* RainViewer 공개 타일은 z<=7 만 실제 데이터 제공 → z=7 타일을 확대해 사용 */
+      if (!radarLayer) radarLayer = L.tileLayer('', { pane: 'radarPane', opacity: 0.82, tileSize: 256, minZoom: 3, maxZoom: 12, maxNativeZoom: 7 });
+      if (state.radarOn) applyRadarFrame();
+    }).catch(function (err) {
+      state.radar.loading = false;
+      console.warn('radar fetch failed', err);
+      if (state.radarOn) toast('레이더 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.', 3000);
+      updateRadarUI();
+    });
+  }
+  function radarFrameUrl(fr) { return state.radar.host + fr.path + '/256/{z}/{x}/{y}/4/1_1.png'; }
+  function applyRadarFrame() {
+    var r = state.radar;
+    if (!r.loaded || !radarLayer) return;
+    r.idx = clamp(r.idx, 0, r.frames.length - 1);
+    var fr = r.frames[r.idx];
+    radarLayer.setUrl(radarFrameUrl(fr), false);
+    if (!map.hasLayer(radarLayer)) radarLayer.addTo(map);
+    updateRadarUI();
+  }
+  function enterRadar() {
+    if (!data) return;
+    stopPlay(); stopRadarPlay();
+    state.radarOn = true;
+    state.radar.live = true;
+    updateLayerChips(); buildSubChips(); updateDrawerUI();
+    drawHeat(); scheduleIsobar();
+    updateBadges();
+    if (state.radar.loaded) { state.radar.idx = state.radar.latestPast; state.radar.live = true; applyRadarFrame(); }
+    else { updateRadarUI(); fetchRadar(); }
+    updateLayoutVars();
+  }
+  function exitRadar() {
+    if (!state.radarOn) return;
+    stopRadarPlay();
+    state.radarOn = false;
+    if (radarLayer && map.hasLayer(radarLayer)) map.removeLayer(radarLayer);
+    updateLayerChips(); buildSubChips(); updateDrawerUI();
+    if (data) {
+      hourSlider.max = String(data.times.length - 1);
+      hourSlider.value = String(state.hour);
+      setSliderPct(state.hour);
+    }
+    updateTimeUI(); updateLegend(); drawHeat(); scheduleIsobar(); updateBadges(); updateDockNow();
+    updateLayoutVars();
+  }
+  function updateRadarUI() {
+    if (!state.radarOn) return;
+    var r = state.radar;
+    dayPills.classList.add('hide');
+    radarBar.hidden = false;
+    if (longBadge) longBadge.hidden = true;
+    if (!r.loaded) {
+      timeMain.textContent = r.loading ? '레이더 불러오는 중…' : '레이더 정보 없음';
+      timeSub.textContent = 'RainViewer · 최근 2시간';
+      legendTitle.textContent = '🌧️ 날씨 레이더';
+      legendNote.textContent = '';
+      legendBar.style.background = RADAR_GRADIENT;
+      legendTicks.innerHTML = radarTicksHTML();
+      radarInfo.textContent = r.loading ? '레이더 정보를 불러오는 중…' : '레이더를 불러오지 못했습니다';
+      radarLiveBtn.classList.toggle('active', false);
+      dockNow.innerHTML = '<b>—</b>강수 레이더';
+      return;
+    }
+    var fr = r.frames[r.idx];
+    var stamp = kstStamp(fr.time);
+    timeMain.textContent = fmtFull(stamp) + (fr.nowcast ? ' (예측)' : '');
+    timeSub.textContent = (r.live ? '실시간 레이더' : '레이더 탐색') + ' · 최근 2시간 · RainViewer';
+    legendTitle.textContent = '🌧️ 날씨 레이더 (강수강도)';
+    legendNote.textContent = '최근 2시간 · ' + r.frames.length + '프레임';
+    legendBar.style.background = RADAR_GRADIENT;
+    legendTicks.innerHTML = radarTicksHTML();
+    hourSlider.max = String(r.frames.length - 1);
+    hourSlider.value = String(r.idx);
+    setSliderPct(r.idx, r.frames.length - 1);
+    radarLiveBtn.classList.toggle('active', !!r.live);
+    radarInfo.textContent = (r.idx + 1) + ' / ' + r.frames.length + ' · ' + (fr.nowcast ? '단기예측' : '관측') + ' · ' + fmtHM(stamp) + ' KST';
+    dockNow.innerHTML = '<b>' + (r.live ? '● LIVE' : '수동 탐색') + '</b>최근 2시간 강수 레이더';
+  }
+  function startRadarPlay() {
+    var r = state.radar;
+    if (!r.loaded || !state.radarOn) return;
+    stopPlay();
+    r.live = false;
+    r.playing = true;
+    playBtn.textContent = '⏸';
+    playBtn.classList.add('playing');
+    playBtn.setAttribute('aria-label', '레이더 일시정지');
+    radarTimer = setInterval(function () {
+      var rr = state.radar;
+      if (!rr.loaded) return;
+      rr.idx = (rr.idx + 1) % rr.frames.length;
+      applyRadarFrame();
+    }, 700);
+  }
+  function stopRadarPlay() {
+    if (radarTimer) { clearInterval(radarTimer); radarTimer = null; }
+    state.radar.playing = false;
+    if (playBtn) {
+      playBtn.textContent = '▶';
+      playBtn.classList.remove('playing');
+      playBtn.setAttribute('aria-label', '시간별 재생');
+    }
+  }
+
+  /* =========================================================
+   *  Layer controls, legend, drawer
+   * ========================================================= */
   function updateLegend() {
     if (!data) return;
+    if (state.radarOn) { updateRadarUI(); return; }
     var vdef = VARS[state.varKey];
+    var layer = vdef.layer;
     var unitLabel = vdef.wind ? (state.units === 'kt' ? 'kt' : 'm/s') : vdef.unit;
-    legendTitle.textContent = vdef.label + ' (' + unitLabel + ')';
+    var title = vdef.label + ' (' + unitLabel + ')';
+    if (layer === 'wind' && state.alt !== '10m') title = vdef.label + ' · ' + ALT_INFO[state.alt].label + ' (' + unitLabel + ')';
+    legendTitle.textContent = title;
     legendBar.style.background = paletteGradientCss(state.varKey);
 
     var ticks, pos;
     if (vdef.wind) {
       var span = vdef.domain[1] - vdef.domain[0];
-      if (state.units === 'kt') {
-        ticks = vdef.ticksKt;
-        pos = ticks.map(function (k) { return (k / KT - vdef.domain[0]) / span; });
-      } else {
-        ticks = vdef.ticksMs;
-        pos = ticks.map(function (k) { return (k - vdef.domain[0]) / span; });
-      }
+      if (state.units === 'kt') { ticks = vdef.ticksKt; pos = ticks.map(function (k) { return (k / KT - vdef.domain[0]) / span; }); }
+      else { ticks = vdef.ticksMs; pos = ticks.map(function (k) { return (k - vdef.domain[0]) / span; }); }
     } else {
       ticks = vdef.ticks;
       pos = ticks.map(function (k) { return (k - vdef.domain[0]) / (vdef.domain[1] - vdef.domain[0]); });
@@ -1183,86 +1737,136 @@
 
     var note = '';
     if (vdef.src === 'ma') {
-      if (!data.ma) {
-        note = '파도 데이터를 불러오지 못했습니다';
-      } else {
+      if (!data.ma) note = '파도 데이터를 불러오지 못했습니다';
+      else {
         var lastIdx = data.maLast[vdef.key];
         var mh = marineHourIndex();
         var lastTxt = lastIdx >= 0 ? fmtShort(data.ma.times[lastIdx]) : '';
         if (mh < 0 || lastIdx < 0 || mh > lastIdx) note = '이 시간 파도 예보 없음 · ' + lastTxt + '까지';
         else note = '파도 예보 ~ ' + lastTxt + ' (10일)';
       }
+    } else if (vdef.src === 'aq') {
+      if (!data.aq) note = '대기질 데이터를 불러오지 못했습니다';
+      else {
+        var alast = data.aqLast[vdef.key];
+        var qi = aqHourIndex();
+        var atxt = alast >= 0 ? fmtShort(data.aq.times[alast]) : '';
+        if (qi < 0 || alast < 0 || qi > alast) note = '이 시간 대기질 예보 없음 · ' + atxt + '까지';
+        else note = '대기질 예보 ~ ' + atxt + ' (5일)';
+      }
     } else {
-      var flast = data.fcLast ? data.fcLast[vdef.key] : -1;
-      if (flast >= 0 && state.hour > flast) note = vdef.label + ' 예보는 ' + fmtShort(data.times[flast]) + '까지';
+      var keys = fcFieldKeys(state.varKey);
+      if (!keys) note = '고도별 돌풍 데이터는 없습니다';
+      else {
+        var flast = data.fcLast ? data.fcLast[keys.key] : -1;
+        if (flast >= 0 && state.hour > flast) {
+          var nm = vdef.label;
+          if (layer === 'wind' && state.alt !== '10m') nm = ALT_INFO[state.alt].label + ' 바람';
+          note = nm + ' 예보는 ' + fmtShort(data.times[flast]) + '까지';
+        }
+      }
     }
     legendNote.textContent = note;
   }
 
   function buildSubChips() {
+    if (state.radarOn) { subRow.innerHTML = ''; unitToggle.classList.add('hide'); return; }
     var layer = VARS[state.varKey].layer;
     var subs = LAYER_SUBS[layer];
     var html = '';
-    for (var i = 0; i < subs.length; i++) {
-      html += '<button class="subchip' + (subs[i] === state.varKey ? ' active' : '') + '" data-var="' + subs[i] + '">' + VARS[subs[i]].label + '</button>';
-    }
+    for (var i = 0; i < subs.length; i++) html += '<button class="subchip' + (subs[i] === state.varKey ? ' active' : '') + '" data-var="' + subs[i] + '">' + VARS[subs[i]].chip + '</button>';
     subRow.innerHTML = html;
     unitToggle.classList.toggle('hide', layer !== 'wind');
+    updateLayoutVars();
   }
-
   function updateLayerChips() {
-    var layer = VARS[state.varKey].layer;
+    var layer = state.radarOn ? 'radar' : VARS[state.varKey].layer;
     var chips = layerRow.querySelectorAll('.chip');
-    for (var i = 0; i < chips.length; i++) chips[i].classList.toggle('active', chips[i].dataset.layer === layer);
+    for (var i = 0; i < chips.length; i++) {
+      var dl = chips[i].dataset.layer;
+      chips[i].classList.toggle('active', state.radarOn ? dl === 'radar' : dl === layer);
+    }
   }
-
-  function setVar(k, skipLegend) {
+  function setVar(k) {
     if (!data || !VARS[k]) return;
+    if (state.radarOn) exitRadar();
     state.varKey = k;
     updateLayerChips();
     buildSubChips();
+    updateDrawerUI();
+    updateLegend();
+    scheduleHeat();
+    scheduleIsobar();
+    updateBadges();
+    updateDockNow();
+    if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
+  }
+  function setLayer(layer) {
+    if (layer === 'radar') { enterRadar(); return; }
+    if (state.radarOn) exitRadar();
+    setVar(LAYER_DEFAULT[layer]);
+  }
+  function setUnits(u) {
+    if (state.units === u) return;
+    state.units = u;
+    var btns = unitToggle.querySelectorAll('button');
+    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle('active', btns[i].dataset.u === u);
+    updateDrawerUI();
+    updateLegend();
+    updateBadges();
+    updateDockNow();
+    if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
+  }
+  function setAlt(a) {
+    if (!ALT_INFO[a] || state.alt === a) return;
+    if (state.radarOn) exitRadar();
+    state.alt = a;
+    if (VARS[state.varKey].layer !== 'wind') state.varKey = 'wind_speed';
+    updateLayerChips();
+    buildSubChips();
+    updateDrawerUI();
     updateLegend();
     scheduleHeat();
     updateBadges();
     updateDockNow();
     if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
   }
-  function setLayer(layer) { setVar(LAYER_DEFAULT[layer]); }
-  function setUnits(u) {
-    if (state.units === u) return;
-    state.units = u;
-    var btns = unitToggle.querySelectorAll('button');
-    for (var i = 0; i < btns.length; i++) btns[i].classList.toggle('active', btns[i].dataset.u === u);
-    updateLegend();
-    updateBadges();
-    updateDockNow();
-    if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
-  }
 
-  /* Play / pause */
-  var playTimer = null;
-  function startPlay() {
-    if (!data) return;
-    state.playing = true;
-    playBtn.textContent = '⏸';
-    playBtn.classList.add('playing');
-    playBtn.setAttribute('aria-label', '시간별 일시정지');
-    playTimer = setInterval(function () {
-      var n = state.hour + 1;
-      if (n >= data.times.length) n = 0;
-      setHour(n);
-    }, 620);
-  }
-  function stopPlay() {
-    state.playing = false;
-    clearInterval(playTimer); playTimer = null;
-    if (playBtn) {
-      playBtn.textContent = '▶';
-      playBtn.classList.remove('playing');
-      playBtn.setAttribute('aria-label', '시간별 재생');
+  function buildDrawerChips() {
+    var groups = drawer.querySelectorAll('.dchips');
+    for (var g = 0; g < groups.length; g++) {
+      var layer = groups[g].dataset.group;
+      var subs = LAYER_SUBS[layer] || [];
+      var html = '';
+      for (var i = 0; i < subs.length; i++) html += '<button class="dchip" data-var="' + subs[i] + '">' + VARS[subs[i]].chip + '</button>';
+      groups[g].innerHTML = html;
     }
   }
-  function togglePlay() { if (state.playing) stopPlay(); else startPlay(); }
+  function updateDrawerUI() {
+    if (!drawer) return;
+    var chips = drawer.querySelectorAll('.dchip');
+    for (var i = 0; i < chips.length; i++) chips[i].classList.toggle('active', !state.radarOn && chips[i].dataset.var === state.varKey);
+    if (drawerRadar) drawerRadar.classList.toggle('active', !!state.radarOn);
+    var ub = dUnitSeg.querySelectorAll('button');
+    for (var j = 0; j < ub.length; j++) ub[j].classList.toggle('active', ub[j].dataset.u === state.units);
+    var ab = altSeg.querySelectorAll('button');
+    for (var k = 0; k < ab.length; k++) ab[k].classList.toggle('active', ab[k].dataset.alt === state.alt);
+    if (swParticles) swParticles.checked = !!state.particlesOn;
+    if (swIsobars) swIsobars.checked = !!state.isobarsOn;
+  }
+  function openDrawer() {
+    if (!drawer) return;
+    updateDrawerUI();
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    drawerBackdrop.hidden = false;
+  }
+  function closeDrawer() {
+    if (!drawer) return;
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    drawerBackdrop.hidden = true;
+  }
 
   /* =========================================================
    *  Detail sheet
@@ -1277,43 +1881,57 @@
         if (!map.hasLayer(pickMarker)) pickMarker.addTo(map);
       }
       renderDetail(true);
+      updateFavBtn();
     } else {
       sheetEl.classList.remove('open');
       sheetEl.setAttribute('aria-hidden', 'true');
       if (pickMarker && map.hasLayer(pickMarker)) map.removeLayer(pickMarker);
+      updateFavBtn();
     }
     updateBadges();
+    clearTimeout(setDetail._t);
+    setDetail._t = setTimeout(function () { updateLayoutVars(); }, 320);
   }
 
-  function openSpotDetail(i) {
+  function openPlaceDetail(id) {
     if (!data) return;
-    var spot = SPOTS[i];
-    var pi = GRID_N + i;
-    stopPlay();
-    setDetail({ name: spot.name, lat: spot.lat, lon: spot.lon, spotIdx: i, loading: false, error: null, fc: data.fc[pi], ma: data.ma ? data.ma.points[pi] : null });
-    markActiveBadge(i);
+    var pl = placeById(id);
+    if (!pl) return;
+    var p = pl.place;
+    stopPlay(); stopRadarPlay();
+    setDetail({ name: p.name, lat: p.lat, lon: p.lon, placeId: id, kind: p.kind, loading: false, error: null, fc: null, ma: null });
+    markActiveBadge(id);
   }
+  function detailFc(d) {
+    if (d.placeId) { var pl = placeById(d.placeId); return pl ? data.points[pl.pIdx] : null; }
+    return d.fc;
+  }
+  function detailMa(d) {
+    if (d.placeId) { var pl = placeById(d.placeId); return (pl && data.ma) ? data.ma.points[pl.pIdx] : null; }
+    return d.ma;
+  }
+  function detailTimes(d) { return d.placeId ? data.times : (d.times || data.times); }
 
-  function openCoordDetail(lat, lon) {
+  function openCoordDetail(lat, lon, preferredName) {
     if (!data) return;
-    stopPlay();
+    stopPlay(); stopRadarPlay();
     var near = -1, best = 1e9;
-    for (var i = 0; i < SPOTS.length; i++) {
-      var dd = haversine(lat, lon, SPOTS[i].lat, SPOTS[i].lon);
+    for (var i = 0; i < CATALOG.length; i++) {
+      var dd = haversine(lat, lon, CATALOG[i].lat, CATALOG[i].lon);
       if (dd < best) { best = dd; near = i; }
     }
-    if (best < 1.6) { openSpotDetail(near); return; }
-    markActiveBadge(-1);
+    if (near >= 0 && best < 1.6 && placeById(CATALOG[near].id)) { openPlaceDetail(CATALOG[near].id); return; }
+    markActiveBadge(null);
     var key = lat.toFixed(4) + ',' + lon.toFixed(4);
-    var base = { name: '선택한 위치', lat: lat, lon: lon, spotIdx: -1, loading: true, error: null, fc: null, ma: null };
+    var base = { name: preferredName || '선택한 위치', lat: lat, lon: lon, placeId: null, kind: 'custom', loading: true, error: null, fc: null, ma: null, times: null };
     setDetail(base);
     var p = pointCache.get(key);
-    if (p) { setDetail(Object.assign({}, base, { loading: false, fc: p.fc, ma: p.ma })); return; }
+    if (p) { setDetail(Object.assign({}, base, { loading: false, fc: p.fc, ma: p.ma, times: p.times })); return; }
     fetchPoint(lat, lon).then(function (pt) {
       pointCache.set(key, pt);
-      if (pointCache.size > 30) { pointCache.delete(pointCache.keys().next().value); }
+      if (pointCache.size > 30) pointCache.delete(pointCache.keys().next().value);
       if (!state.detail || state.detail.lat !== lat || state.detail.lon !== lon) return;
-      setDetail(Object.assign({}, base, { loading: false, fc: pt.fc, ma: pt.ma }));
+      setDetail(Object.assign({}, base, { loading: false, fc: pt.fc, ma: pt.ma, times: pt.times }));
     }).catch(function (err) {
       console.error('point fetch failed', err);
       if (!state.detail || state.detail.lat !== lat || state.detail.lon !== lon) return;
@@ -1321,53 +1939,44 @@
     });
   }
 
-  function alignFc(h) {
+  function alignFcTo(h, targetTimes) {
     var idx = new Map();
     for (var i = 0; i < h.time.length; i++) idx.set(h.time[i], i);
-    var N = data.times.length;
+    var N = targetTimes.length;
     function al(arr) {
       var o = new Float32Array(N); o.fill(NaN);
       if (!arr) return o;
-      for (var t = 0; t < N; t++) {
-        var j = idx.get(data.times[t]);
-        if (j !== undefined && arr[j] != null) o[t] = +arr[j];
-      }
+      for (var t = 0; t < N; t++) { var j = idx.get(targetTimes[t]); if (j !== undefined && arr[j] != null) o[t] = +arr[j]; }
       return o;
     }
     var wc = new Uint8Array(N); wc.fill(255);
     for (var t2 = 0; t2 < N; t2++) {
-      var j2 = idx.get(data.times[t2]);
+      var j2 = idx.get(targetTimes[t2]);
       if (j2 !== undefined && h.weather_code && h.weather_code[j2] != null) wc[t2] = h.weather_code[j2];
     }
-    return { ws: al(h.wind_speed_10m), wd: al(h.wind_direction_10m), wg: al(h.wind_gusts_10m), t2: al(h.temperature_2m), pr: al(h.precipitation), pp: al(h.precipitation_probability), wc: wc };
+    return { ws: al(h.wind_speed_10m), wd: al(h.wind_direction_10m), wg: al(h.wind_gusts_10m), t2: al(h.temperature_2m), pr: al(h.precipitation), pp: al(h.precipitation_probability), wc: wc, cc: al(h.cloud_cover), msl: al(h.pressure_msl), ws850: al(h.wind_speed_850hPa), wd850: al(h.wind_direction_850hPa), ws500: al(h.wind_speed_500hPa), wd500: al(h.wind_direction_500hPa) };
   }
-  function alignEnsembleFc(h) {
+  function alignEnsembleTo(h, targetTimes) {
     var idx = new Map();
     for (var i = 0; i < h.time.length; i++) idx.set(h.time[i], i);
-    var N = data.times.length;
+    var N = targetTimes.length;
     function al(arr) {
       var o = new Float32Array(N); o.fill(NaN);
       if (!arr) return o;
-      for (var t = 0; t < N; t++) {
-        var j = idx.get(data.times[t]);
-        if (j !== undefined && arr[j] != null) o[t] = +arr[j];
-      }
+      for (var t = 0; t < N; t++) { var j = idx.get(targetTimes[t]); if (j !== undefined && arr[j] != null) o[t] = +arr[j]; }
       return o;
     }
     return { ws: al(h.wind_speed_10m), wd: al(h.wind_direction_10m), t2: al(h.temperature_2m), pr: al(h.precipitation) };
   }
-  function alignMa(h) {
-    if (!data.ma) return null;
-    var times = data.ma.times, N = times.length;
+  function alignMaTo(h, times) {
+    if (!times) return null;
+    var N = times.length;
     var idx = new Map();
     for (var i = 0; i < h.time.length; i++) idx.set(h.time[i], i);
     function al(arr) {
       var o = new Float32Array(N); o.fill(NaN);
       if (!arr) return o;
-      for (var t = 0; t < N; t++) {
-        var j = idx.get(times[t]);
-        if (j !== undefined && arr[j] != null) o[t] = +arr[j];
-      }
+      for (var t = 0; t < N; t++) { var j = idx.get(times[t]); if (j !== undefined && arr[j] != null) o[t] = +arr[j]; }
       return o;
     }
     return { wh: al(h.wave_height), wdir: al(h.wave_direction), wp: al(h.wave_period), sh: al(h.swell_wave_height), sdir: al(h.swell_wave_direction), sp: al(h.swell_wave_period), sst: al(h.sea_surface_temperature) };
@@ -1382,17 +1991,23 @@
     return Promise.all([fReq, mReq, eReq]).then(function (res) {
       var f = res[0], m = res[1], e = res[2];
       if (!f || !f.hourly || !f.hourly.time) throw new Error('잘못된 응답');
-      var fc = alignFc(f.hourly);
+      var target = data && data.times ? data.times.slice() : f.hourly.time.slice();
+      if (e && e.hourly && e.hourly.time && e.hourly.time.length > target.length) {
+        for (var x = target.length; x < e.hourly.time.length; x++) target.push(e.hourly.time[x]);
+      }
+      var fc = alignFcTo(f.hourly, target);
       if (e && e.hourly && e.hourly.time) {
-        var ef = alignEnsembleFc(e.hourly);
-        for (var i = 0; i < fc.ws.length; i++) {
+        var ef = alignEnsembleTo(e.hourly, target);
+        for (var i = 0; i < target.length; i++) {
           if (!(fc.ws[i] === fc.ws[i]) && ef.ws[i] === ef.ws[i]) fc.ws[i] = ef.ws[i];
           if (!(fc.wd[i] === fc.wd[i]) && ef.wd[i] === ef.wd[i]) fc.wd[i] = ef.wd[i];
           if (!(fc.t2[i] === fc.t2[i]) && ef.t2[i] === ef.t2[i]) fc.t2[i] = ef.t2[i];
           if (!(fc.pr[i] === fc.pr[i]) && ef.pr[i] === ef.pr[i]) fc.pr[i] = ef.pr[i];
         }
       }
-      return { fc: fc, ma: (m && m.hourly && m.hourly.time) ? alignMa(m.hourly) : null };
+      var ma = null;
+      if (m && m.hourly && m.hourly.time && data && data.ma) ma = alignMaTo(m.hourly, data.ma.times);
+      return { fc: fc, ma: ma, times: target };
     });
   }
 
@@ -1401,51 +2016,54 @@
     return '<div class="ncard"><div class="nl">' + label + '</div><div class="nv">' + numNode + (unit ? '<span class="u">' + unit + '</span>' : '') + arrow + '</div><div class="ns">' + sub + '</div></div>';
   }
 
-  function detailFc(d) { return (d.spotIdx >= 0) ? data.fc[d.spotIdx + GRID_N] : d.fc; }
-  function detailMa(d) { return (d.spotIdx >= 0) ? (data.ma ? data.ma.points[d.spotIdx + GRID_N] : null) : d.ma; }
-
   function renderDetail(fresh) {
     var d = state.detail;
     if (!d) return;
     shName.textContent = d.name;
-    var coordTxt = Math.abs(d.lat).toFixed(2) + '°N ' + Math.abs(d.lon).toFixed(2) + '°E';
+    var coordTxt = Math.abs(d.lat).toFixed(2) + '°' + (d.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(d.lon).toFixed(2) + '°' + (d.lon >= 0 ? 'E' : 'W');
     if (d.loading) shSub.textContent = coordTxt + ' · 불러오는 중…';
-    else if (d.spotIdx >= 0) shSub.textContent = coordTxt + ' · 제주 주요 지점';
+    else if (d.placeId) shSub.textContent = coordTxt + (d.kind === 'jeju' ? ' · 제주 주요 지점' : ' · 주요 도시');
     else shSub.textContent = coordTxt + ' · 지도에서 선택한 위치';
 
     var stabs = sheetTabsEl.querySelectorAll('.stab');
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
 
     if (d.loading) {
-      shNow.innerHTML = '';
-      shHint.textContent = '';
+      shNow.innerHTML = ''; shHint.textContent = '';
       shList.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
       return;
     }
     if (d.error) {
-      shNow.innerHTML = '';
-      shHint.textContent = '';
-      shList.innerHTML = '<div class="sh-error">' + d.error + '</div>';
+      shNow.innerHTML = ''; shHint.textContent = '';
+      shList.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
       return;
     }
 
+    var times = detailTimes(d);
     var hour = state.hour;
-    var mi = marineHourIndex();
+    if (hour > times.length - 1) { hour = times.length - 1; }
+    var tStr = times[hour];
+    var mi = maIdxForTime(tStr);
     var maAll = detailMa(d);
     var ma = (maAll && mi >= 0) ? maAll : null;
     var fc = detailFc(d);
-    var ws = fc.ws[hour], wg = fc.wg[hour], wd = fc.wd[hour], t2 = fc.t2[hour], pp = fc.pp[hour], pr = fc.pr[hour], wc = fc.wc[hour];
+    if (!fc) return;
+    var wnd = windAt(fc, hour);
+    var altOn = state.alt !== '10m';
+    var wg = altOn ? NaN : fc.wg[hour];
+    var t2 = fc.t2[hour], pp = fc.pp[hour], pr = fc.pr[hour], wc = fc.wc[hour];
     var wh = ma ? ma.wh[mi] : NaN, wdir = ma ? ma.wdir[mi] : NaN, wp = ma ? ma.wp[mi] : NaN;
     var sh = ma ? ma.sh[mi] : NaN, sdir = ma ? ma.sdir[mi] : NaN, sp = ma ? ma.sp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
 
-    var w = windParts(ws), g = windParts(wg);
+    var w = windParts(wnd.sp), g = windParts(wg);
     var wmo = wmoInfo(wc);
     var noMa = (maAll && mi < 0) ? '이 시간 파도 예보 없음' : '파도 자료 없음';
     var waveSub = ma ? dirName(wdir) + '에서' : noMa;
     var swellSub = ma ? dirName(sdir) + '에서 · ' + fmtOpt(sp, 0, 's') : noMa;
+    var windSub = altOn ? ALT_INFO[state.alt].label + ' 풍속' : dirName(wnd.dir) + '풍';
     shNow.innerHTML =
-      ncard('💨 바람', w.n, w.u, dirName(wd) + '풍', wd) +
-      ncard('🌪️ 돌풍', g.n, g.u, '최대 순간풍속', null) +
+      ncard('💨 바람', w.n, w.u, windSub, wnd.dir) +
+      ncard('🌪️ 돌풍', g.n, g.u, altOn ? '고도에서는 미제공' : '최대 순간풍속', null) +
       ncard('🌊 파고', fmtOpt(wh, 1, 'm'), '', waveSub, wdir) +
       ncard('🌊 너울', fmtOpt(sh, 1, 'm'), '', swellSub, sdir) +
       ncard('⏱️ 파주기', fmtOpt(wp, 1, 's'), '', '파도 주기', null) +
@@ -1455,25 +2073,27 @@
 
     var scrollTop = shList.scrollTop;
     if (state.sheetTab === 'hourly') {
-      var longNow = data.splitHour && hour >= data.splitHour;
-      shHint.textContent = longNow ? '중장기 앙상블 · 추세 참고' : '선택 시간부터 24시간';
+      var split = times.length >= 720 ? 336 : 1e9;
+      shHint.textContent = hour >= split ? '중장기 앙상블 · 추세 참고' : '선택 시간부터 24시간';
       var rows = '';
-      var end = Math.min(data.times.length - 1, hour + 23);
-      for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour);
+      var end = Math.min(times.length - 1, hour + 23);
+      for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour, times);
       shList.innerHTML = rows;
     } else {
-      shHint.textContent = Math.round(data.times.length / 24) + '일 · 일별 최대값';
-      shList.innerHTML = dailyHTML(fc, maAll);
+      shHint.textContent = Math.round(times.length / 24) + '일 · 일별 최대값';
+      shList.innerHTML = dailyHTML(fc, maAll, times);
     }
     if (fresh) shList.scrollTop = 0; else shList.scrollTop = scrollTop;
   }
 
-  function hourlyRowHTML(fc, maAll, idx, isNow) {
-    var t = data.times[idx];
-    var mi = marineHourIndex(idx);
+  function hourlyRowHTML(fc, maAll, idx, isNow, times) {
+    var t = times[idx];
+    var mi = maIdxForTime(t);
     var ma = (maAll && mi >= 0) ? maAll : null;
-    var w = windParts(fc.ws[idx]), g = windParts(fc.wg[idx]);
-    var arrow = arrowHTML(fc.wd[idx]);
+    var wnd = windAt(fc, idx);
+    var w = windParts(wnd.sp);
+    var g = windParts(state.alt === '10m' ? fc.wg[idx] : NaN);
+    var arrow = arrowHTML(wnd.dir);
     var wh = ma ? ma.wh[mi] : NaN, sh = ma ? ma.sh[mi] : NaN, wp = ma ? ma.wp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
     var prob = fc.pp[idx], precip = fc.pr[idx], temp = fc.t2[idx];
     var drop = (prob === prob) ? '💧' + fmtOpt(prob, 0, '%') : '💧' + fmtOpt(precip, 1, 'mm');
@@ -1483,13 +2103,14 @@
     return '<div class="hr' + (isNow ? ' now' : '') + '">' +
       '<div class="hr-time"><b>' + fmtHM(t) + '</b><span>' + fmtMD(t) + ' (' + dayOfWeek(t) + ')</span></div>' +
       '<div class="hr-main">' +
-      '<div class="l1">💨 <b>' + w.n + '</b><i>' + w.u + '</i> ' + arrow + ' <em>돌풍 ' + g.n + ' ' + g.u + '</em></div>' +
+      '<div class="l1">💨 <b>' + w.n + '</b><i>' + w.u + '</i> ' + arrow + ' <em>돌풍 ' + g.n + (g.u ? ' ' + g.u : '') + '</em></div>' +
       '<div class="l2">' + l2 + '</div>' +
       '</div></div>';
   }
 
-  function dailyHTML(fc, maAll) {
-    var groups = dayGroups.length ? dayGroups : dayGroupsOf();
+  function dailyHTML(fc, maAll, times) {
+    var groups = dayGroupsFor(times);
+    var split = times.length >= 720 ? 336 : 1e9;
     var out = '';
     for (var gi = 0; gi < groups.length; gi++) {
       var g = groups[gi];
@@ -1501,7 +2122,7 @@
         var tv = fc.t2[i]; if (tv === tv) { if (tv < minT) minT = tv; if (tv > maxT) maxT = tv; }
         var pv = fc.pr[i]; if (pv === pv) { sumP += pv; sumPValid = true; }
         var ppv = fc.pp[i]; if (ppv === ppv) { ppValid = true; if (ppv > maxP) maxP = ppv; }
-        var c = fc.wc[i]; if (c !== 255) wcCount[c] = (wcCount[c] || 0) + 1;
+        var c = fc.wc ? fc.wc[i] : 255; if (c !== 255) wcCount[c] = (wcCount[c] || 0) + 1;
       }
       var wc = -1, best = 0;
       for (var kk in wcCount) { if (wcCount[kk] > best) { best = wcCount[kk]; wc = +kk; } }
@@ -1509,7 +2130,7 @@
       var maxWh = NaN, maxSh = NaN, maxSp = NaN, sumSst = 0, cntSst = 0, hasMa = false;
       if (maAll) {
         for (var j = g.start; j <= g.end; j++) {
-          var mi = marineHourIndex(j);
+          var mi = maIdxForTime(times[j]);
           if (mi < 0) continue;
           var a = maAll.wh[mi]; if (a === a) { hasMa = true; if (!(a <= maxWh)) maxWh = a; }
           var b = maAll.sh[mi]; if (b === b && !(b <= maxSh)) maxSh = b;
@@ -1519,7 +2140,7 @@
       }
       var wmax = isFinite(maxW) ? windParts(maxW) : { n: '–', u: '' };
       var gmax = isFinite(maxG) ? windParts(maxG) : { n: '–', u: '' };
-      var badgeTag = gi === 0 ? '<span class="dr-today">오늘</span>' : gi === 1 ? '<span class="dr-today">내일</span>' : ((data.splitHour && g.start >= data.splitHour) ? '<span class="dr-long">중장기 앙상블</span>' : '');
+      var badgeTag = gi === 0 ? '<span class="dr-today">오늘</span>' : gi === 1 ? '<span class="dr-today">내일</span>' : (g.start >= split ? '<span class="dr-long">중장기 앙상블</span>' : '');
       out += '<div class="dr">' +
         '<div class="dr-head"><b>' + fmtMDD(g.key) + '</b><span class="wmo">' + wmo[0] + '</span><span class="dr-sum">' + wmo[1] + '</span>' + badgeTag + '</div>' +
         '<div class="dr-grid">' +
@@ -1533,12 +2154,133 @@
     return out;
   }
 
+  /* =========================================================
+   *  Favorites (localStorage) & Search (Open-Meteo Geocoding)
+   * ========================================================= */
+  function loadFavs() {
+    try {
+      var a = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+      return Array.isArray(a) ? a.filter(function (f) { return f && isFinite(f.lat) && isFinite(f.lon) && f.name; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveFavs(list) { try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); } catch (e) {} }
+  function isFavPoint(lat, lon) {
+    var list = loadFavs();
+    for (var i = 0; i < list.length; i++) if (Math.abs(list[i].lat - lat) < 0.02 && Math.abs(list[i].lon - lon) < 0.02) return true;
+    return false;
+  }
+  function updateFavBtn() {
+    if (!shFav) return;
+    var d = state.detail;
+    var on = !!d && isFavPoint(d.lat, d.lon);
+    shFav.textContent = on ? '★' : '☆';
+    shFav.classList.toggle('on', on);
+    shFav.setAttribute('aria-label', on ? '즐겨찾기 해제' : '즐겨찾기 저장');
+  }
+  function toggleFavCurrent() {
+    var d = state.detail;
+    if (!d || d.loading || d.error) return;
+    var list = loadFavs(), i;
+    for (i = 0; i < list.length; i++) {
+      if (Math.abs(list[i].lat - d.lat) < 0.02 && Math.abs(list[i].lon - d.lon) < 0.02) break;
+    }
+    if (i < list.length) {
+      var nm = list[i].name; list.splice(i, 1); saveFavs(list);
+      toast('즐겨찾기에서 삭제했습니다: ' + nm, 2200);
+    } else {
+      var name = (d.name && d.name !== '선택한 위치') ? d.name : '위치 ' + Math.abs(d.lat).toFixed(2) + '°' + (d.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(d.lon).toFixed(2) + '°' + (d.lon >= 0 ? 'E' : 'W');
+      list.unshift({ name: name, lat: +d.lat.toFixed(4), lon: +d.lon.toFixed(4) });
+      saveFavs(list);
+      toast('⭐ 즐겨찾기에 저장했습니다: ' + name, 2400);
+    }
+    updateFavBtn();
+    if (!searchModal.hidden) renderFavs();
+  }
+  function geocode(name) {
+    var u = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(name) + '&count=8&language=ko&format=json';
+    return fetchJson(u, 15000).then(function (j) { return (j && j.results) || []; }, function () { return []; });
+  }
+  function doSearch(q) {
+    q = (q || '').trim();
+    var seq = ++searchSeq;
+    if (!q) { searchResults.innerHTML = ''; searchStatus.textContent = ''; searchResults._results = []; return; }
+    searchStatus.textContent = '검색 중…';
+    searchResults.innerHTML = '';
+    var alias = GEO_ALIASES[q];
+    var queries = [q];
+    if (alias && alias.toLowerCase() !== q.toLowerCase()) queries.push(alias);
+    Promise.all(queries.map(geocode)).then(function (lists) {
+      if (seq !== searchSeq) return;
+      var seen = {}, merged = [];
+      lists.forEach(function (rs) {
+        rs.forEach(function (r) {
+          var key = (+r.latitude).toFixed(2) + ',' + (+r.longitude).toFixed(2);
+          if (seen[key]) return; seen[key] = 1; merged.push(r);
+        });
+      });
+      var hasHangul = function (s2) { return /[가-힣]/.test(s2 || ''); };
+      merged.sort(function (a, b) {
+        var ha = hasHangul(a.name) ? 1 : 0, hb = hasHangul(b.name) ? 1 : 0;
+        if (ha !== hb) return hb - ha;
+        return (b.population || 0) - (a.population || 0);
+      });
+      if (!merged.length) { searchStatus.textContent = '검색 결과가 없습니다. 다른 이름(영문 등)으로 시도해 보세요.'; searchResults._results = []; return; }
+      var top = merged.slice(0, 10);
+      searchResults._results = top;
+      searchStatus.textContent = top.length + '곳을 찾았습니다';
+      searchResults.innerHTML = top.map(function (r, i) {
+        var sub = [(r.admin1 && r.admin1 !== r.name ? r.admin1 : ''), r.country || r.country_code || ''].filter(Boolean).join(' · ');
+        return '<button class="srow" data-i="' + i + '"><span class="si2">📍</span><span class="st1"><b>' + escHtml(r.name) + '</b><span>' + escHtml(sub) + '</span></span><span class="dchev">›</span></button>';
+      }).join('');
+    });
+  }
+  function renderFavs() {
+    var list = loadFavs();
+    if (!list.length) {
+      favList.innerHTML = '<div class="fav-empty">아직 즐겨찾기가 없습니다.<br>지도에서 지점을 누르고 상세 시트의 ☆를 눌러 저장하세요.</div>';
+      return;
+    }
+    favList.innerHTML = list.map(function (f, i) {
+      return '<div class="srow fav-item" data-i="' + i + '" role="button" tabindex="0"><span class="si2">⭐</span><span class="st1"><b>' + escHtml(f.name) + '</b><span>' + Math.abs(f.lat).toFixed(2) + '°' + (f.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(f.lon).toFixed(2) + '°' + (f.lon >= 0 ? 'E' : 'W') + '</span></span><button class="sdel" data-i="' + i + '" aria-label="즐겨찾기 삭제" title="삭제">✕</button></div>';
+    }).join('');
+  }
+  function openSearch() {
+    searchModal.hidden = false;
+    renderFavs();
+    setTimeout(function () { try { searchInput.focus(); } catch (e) {} }, 30);
+    if (searchInput.value && searchInput.value.trim()) doSearch(searchInput.value);
+  }
+  function closeSearch() { searchModal.hidden = true; }
+  function jumpTo(lat, lon, name) {
+    closeSearch(); closeDrawer();
+    stopPlay(); stopRadarPlay();
+    if (state.radarOn) exitRadar();
+    map.flyTo([lat, lon], 9, { duration: 0.9 });
+    openCoordDetail(lat, lon, name || null);
+  }
+
+  /* =========================================================
+   *  Layout vars
+   * ========================================================= */
   function updateLayoutVars() {
     var root = document.documentElement;
-    var dockH = dockEl.offsetHeight;
-    var topH = layerWrap.getBoundingClientRect().bottom;
-    root.style.setProperty('--dock-h', Math.round(dockH) + 'px');
-    root.style.setProperty('--top-h', Math.round(topH + 8) + 'px');
+    if (dockEl) root.style.setProperty('--dock-h', Math.round(dockEl.offsetHeight) + 'px');
+    if (layerWrap) root.style.setProperty('--top-h', Math.round(layerWrap.getBoundingClientRect().bottom + 8) + 'px');
+  }
+
+  /* =========================================================
+   *  Loader
+   * ========================================================= */
+  function showLoader(show, text) {
+    if (text) loaderText.textContent = text;
+    if (show) { retryBtn.hidden = true; loaderEl.classList.remove('hidden'); }
+    else loaderEl.classList.add('hidden');
+  }
+  function showLoaderError(err) {
+    loaderEl.classList.remove('hidden');
+    loaderText.textContent = '데이터를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.';
+    retryBtn.hidden = false;
+    console.error(err);
   }
 
   /* =========================================================
@@ -1560,10 +2302,23 @@
       if (!b) return;
       setUnits(b.dataset.u);
     });
-    playBtn.addEventListener('click', togglePlay);
+    playBtn.addEventListener('click', function () {
+      if (state.radarOn) { if (state.radar.playing) stopRadarPlay(); else startRadarPlay(); }
+      else togglePlay();
+    });
     hourSlider.addEventListener('input', function () {
-      stopPlay();
-      setHour(+hourSlider.value);
+      var v = +hourSlider.value;
+      if (state.radarOn) {
+        var r = state.radar;
+        if (!r.loaded) return;
+        stopRadarPlay();
+        r.live = (v === r.latestPast);
+        r.idx = clamp(v, 0, r.frames.length - 1);
+        applyRadarFrame();
+      } else {
+        stopPlay();
+        setHour(v);
+      }
     });
     dayPills.addEventListener('click', function (e) {
       var b = e.target.closest('.pill');
@@ -1574,19 +2329,92 @@
       var hod = state.hour % 24;
       setHour(Math.min(g.end, g.start + hod));
     });
-    refreshBtn.addEventListener('click', function () {
-      if (!data) { loadAll(false); return; }
-      stopPlay();
-      loadAll(true);
+    radarLiveBtn.addEventListener('click', function () {
+      var r = state.radar;
+      if (!r.loaded) return;
+      stopRadarPlay();
+      r.live = true;
+      r.idx = r.latestPast;
+      applyRadarFrame();
     });
-    retryBtn.addEventListener('click', function () { loadAll(false); });
+    refreshBtn.addEventListener('click', function () {
+      if (!data) { loadView(true, true); return; }
+      stopPlay(); stopRadarPlay();
+      setDetail(null);
+      loadView(false, true);
+    });
+    retryBtn.addEventListener('click', function () { loadView(true, true); });
 
-    shClose.addEventListener('click', function () { stopPlay(); setDetail(null); markActiveBadge(-1); });
+    shClose.addEventListener('click', function () { stopPlay(); setDetail(null); markActiveBadge(null); });
+    shFav.addEventListener('click', toggleFavCurrent);
     sheetTabsEl.addEventListener('click', function (e) {
       var b = e.target.closest('.stab');
       if (!b) return;
       state.sheetTab = b.dataset.tab;
       renderDetail(true);
+    });
+
+    /* drawer */
+    menuBtn.addEventListener('click', openDrawer);
+    drawerClose.addEventListener('click', closeDrawer);
+    drawerBackdrop.addEventListener('click', closeDrawer);
+    drawerRadar.addEventListener('click', function () { closeDrawer(); enterRadar(); });
+    drawer.addEventListener('click', function (e) {
+      var chip = e.target.closest('.dchip');
+      if (chip) {
+        setVar(chip.dataset.var);
+        if (window.innerWidth < 760) closeDrawer();
+        return;
+      }
+      var ub = e.target.closest('#dUnitSeg button');
+      if (ub) { setUnits(ub.dataset.u); return; }
+      var ab = e.target.closest('#altSeg button');
+      if (ab) { setAlt(ab.dataset.alt); return; }
+    });
+    swParticles.addEventListener('change', function () {
+      state.particlesOn = !!swParticles.checked;
+      if (!state.particlesOn) clearParticleCanvas();
+      lastFrameTs = 0;
+    });
+    swIsobars.addEventListener('change', function () {
+      state.isobarsOn = !!swIsobars.checked;
+      scheduleIsobar();
+    });
+
+    /* search + favorites */
+    searchBtn.addEventListener('click', openSearch);
+    searchClose.addEventListener('click', closeSearch);
+    searchModal.addEventListener('click', function (e) { if (e.target === searchModal) closeSearch(); });
+    searchInput.addEventListener('input', function () {
+      clearTimeout(searchTimer);
+      var q = searchInput.value;
+      searchTimer = setTimeout(function () { doSearch(q); }, 320);
+    });
+    searchInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        var first = searchResults.querySelector('.srow');
+        if (first) first.click();
+      }
+    });
+    searchResults.addEventListener('click', function (e) {
+      var row = e.target.closest('.srow');
+      if (!row) return;
+      var r = (searchResults._results || [])[+row.dataset.i];
+      if (r) jumpTo(+r.latitude, +r.longitude, r.name);
+    });
+    favList.addEventListener('click', function (e) {
+      var del = e.target.closest('.sdel');
+      var list = loadFavs();
+      if (del) {
+        var i = +del.dataset.i;
+        if (list[i]) { var nm = list[i].name; list.splice(i, 1); saveFavs(list); renderFavs(); updateFavBtn(); toast('즐겨찾기에서 삭제했습니다: ' + nm, 2000); }
+        return;
+      }
+      var item = e.target.closest('.fav-item');
+      if (item) {
+        var f = list[+item.dataset.i];
+        if (f) jumpTo(f.lat, f.lon, f.name);
+      }
     });
 
     var resizeT = null;
@@ -1602,10 +2430,16 @@
       setTimeout(function () { updateLayoutVars(); resizeCanvases(); scheduleBadgeLayout(); }, 350);
     });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { stopPlay(); setDetail(null); markActiveBadge(-1); }
-      else if (e.key === ' ' && !e.target.closest('input,button')) { e.preventDefault(); togglePlay(); }
-      else if (e.key === 'ArrowRight' && e.target !== hourSlider) { stopPlay(); setHour(state.hour + 1); }
-      else if (e.key === 'ArrowLeft' && e.target !== hourSlider) { stopPlay(); setHour(state.hour - 1); }
+      if (e.key === 'Escape') {
+        if (!searchModal.hidden) { closeSearch(); return; }
+        if (drawer.classList.contains('open')) { closeDrawer(); return; }
+        stopPlay(); stopRadarPlay(); setDetail(null); markActiveBadge(null);
+        return;
+      }
+      if (e.target && e.target.closest && e.target.closest('input,button,textarea')) return;
+      if (e.key === ' ') { e.preventDefault(); if (state.radarOn) { if (state.radar.playing) stopRadarPlay(); else startRadarPlay(); } else togglePlay(); }
+      else if (!state.radarOn && e.key === 'ArrowRight') { stopPlay(); setHour(state.hour + 1); }
+      else if (!state.radarOn && e.key === 'ArrowLeft') { stopPlay(); setHour(state.hour - 1); }
     });
   }
 
@@ -1614,7 +2448,7 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shHint = $('shHint'); shClose = $('shClose');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
     timeMain = $('timeMain'); timeSub = $('timeSub'); dockNow = $('dockNow');
     hourSlider = $('hourSlider'); dayPills = $('dayPills'); playBtn = $('playBtn');
@@ -1622,11 +2456,20 @@
     layerRow = $('layerRow'); subRow = $('subRow'); unitToggle = $('unitToggle');
     refreshBtn = $('refreshBtn'); toastEl = $('toast'); brandSub = $('brandSub'); longBadge = $('longBadge');
     dockEl = $('dock'); layerWrap = $('layerWrap'); topbarEl = $('topbar');
+    radarBar = $('radarBar'); radarLiveBtn = $('radarLiveBtn'); radarInfo = $('radarInfo');
+    drawer = $('drawer'); drawerBackdrop = $('drawerBackdrop'); drawerClose = $('drawerClose'); drawerRadar = $('drawerRadar');
+    dUnitSeg = $('dUnitSeg'); altSeg = $('altSeg'); swParticles = $('swParticles'); swIsobars = $('swIsobars');
+    searchModal = $('searchModal'); searchInput = $('searchInput'); searchClose = $('searchClose');
+    searchResults = $('searchResults'); searchStatus = $('searchStatus'); favList = $('favList');
+    searchBtn = $('searchBtn'); menuBtn = $('menuBtn');
 
     initMap();
+    buildDrawerChips();
     bindUI();
     updateLayoutVars();
-    loadAll(false);
+    fitJeju();
+    loadView(true, false);
+    startParticlesLoop();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
