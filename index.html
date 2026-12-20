@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>제주 바람·파도 — 무료 실시간 해양기상 지도</title>
+<meta name="description" content="제주 전역 실시간 바람·돌풍·파도·너울·기온·강수를 14일 시간별로. Open-Meteo 무료 데이터, 설치 불필요.">
+<meta name="theme-color" content="#070d18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="제주 바람·파도">
+<meta property="og:title" content="제주 바람·파도 — 무료 실시간 해양기상 지도">
+<meta property="og:description" content="제주 전역 바람·파도·너울·기온 14일 시간별 예보 지도">
+<meta property="og:type" content="website">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div id="map" aria-label="제주 바람·파도 지도"></div>
+
+<header id="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">🌬️</div>
+    <div class="bt">
+      <h1>제주 바람·파도</h1>
+      <div id="brandSub">실시간 해양기상 · 14일 예보</div>
+    </div>
+  </div>
+  <button id="refreshBtn" class="icon-btn" title="최신 데이터로 새로고침" aria-label="새로고침">⟳</button>
+</header>
+
+<div id="layerWrap">
+  <div class="layer-row" id="layerRow" role="tablist" aria-label="레이어">
+    <button class="chip active" data-layer="wind" role="tab">💨 바람</button>
+    <button class="chip" data-layer="wave" role="tab">🌊 파도·너울</button>
+    <button class="chip" data-layer="temp" role="tab">🌡️ 기온·비</button>
+  </div>
+  <div class="sub-row">
+    <div id="subRow" class="sub-chips"></div>
+    <div id="unitToggle" class="seg" aria-label="풍속 단위">
+      <button data-u="ms" class="active">m/s</button>
+      <button data-u="kt">kt</button>
+    </div>
+  </div>
+</div>
+
+<div id="dock">
+  <div class="dock-top">
+    <button id="playBtn" class="play" aria-label="시간별 재생">▶</button>
+    <div class="time-box">
+      <div id="timeMain">불러오는 중…</div>
+      <div id="timeSub">Open-Meteo</div>
+    </div>
+    <div class="dock-now" id="dockNow"></div>
+  </div>
+  <div class="slider-wrap">
+    <input id="hourSlider" type="range" min="0" max="335" value="0" step="1" aria-label="시간 선택">
+  </div>
+  <div id="dayPills" class="day-pills"></div>
+  <div id="legend" class="legend">
+    <div class="legend-head"><span id="legendTitle">풍속 (m/s)</span><span id="legendNote"></span></div>
+    <div id="legendBar" class="legend-bar"></div>
+    <div id="legendTicks" class="legend-ticks"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<div id="sheet" class="sheet" aria-hidden="true">
+  <div class="sheet-grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <div class="sh-t">
+      <h2 id="shName">–</h2>
+      <div id="shSub" class="sh-sub"></div>
+    </div>
+    <button id="shClose" class="icon-btn" aria-label="상세 닫기">✕</button>
+  </div>
+  <div id="shNow" class="now-grid"></div>
+  <div class="sheet-tabs">
+    <button class="stab active" data-tab="hourly">시간별 (24시간)</button>
+    <button class="stab" data-tab="daily">일별 (14일)</button>
+    <span id="shHint" class="sh-hint"></span>
+  </div>
+  <div id="shList" class="sh-list"></div>
+</div>
+
+<div id="loader" class="loader">
+  <div class="loader-card">
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="loaderText">제주 전역 바람·파도 데이터를 불러오는 중…</div>
+    <button id="retryBtn" class="retry" hidden>다시 시도</button>
+  </div>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script src="mapdata.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
