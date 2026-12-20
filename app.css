@@ -418,6 +418,10 @@ button:active { transform: scale(0.97); }
 .jw-badge.l-aq { border-color: rgba(255, 160, 120, 0.4); }
 .jw-badge.l-aq .b-arrow { color: #ffb37a; }
 .jw-badge .b-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #7fe3ff; box-shadow: 0 0 6px #7fe3ff; }
+.jw-badge .b-dive { flex: 0 0 auto; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #9fb8d1; }
+.jw-badge .b-dive.lv-good { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.9); }
+.jw-badge .b-dive.lv-mid { background: #fbbf24; box-shadow: 0 0 6px rgba(251, 191, 36, 0.9); }
+.jw-badge .b-dive.lv-bad { background: #fb7185; box-shadow: 0 0 6px rgba(251, 113, 133, 0.9); }
 .jw-badge::after {
   content: "";
   position: absolute;
@@ -436,7 +440,7 @@ button:active { transform: scale(0.97); }
   position: fixed;
   left: 0; right: 0; bottom: 0;
   z-index: 1200;
-  max-height: 68vh;
+  max-height: 74vh;
   display: flex;
   flex-direction: column;
   padding: 5px 14px calc(10px + var(--safe-bottom));
@@ -777,6 +781,85 @@ button:active { transform: scale(0.97); }
 }
 .fav-title { font-size: 11.5px; font-weight: 800; color: #cfe4f8; padding: 2px 8px 6px; }
 .fav-empty { font-size: 11.5px; color: #7f98b3; padding: 4px 10px 8px; line-height: 1.55; }
+
+/* ---------- 🤿 Dive Index (스쿠버 다이빙 적합도) ---------- */
+.dive-card {
+  flex: 0 0 auto;
+  margin: 8px 0 2px;
+  padding: 8px 11px 7px;
+  border-radius: 14px;
+  border: 1px solid var(--line2);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text);
+}
+.dive-card.lv-good {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.20), rgba(12, 52, 40, 0.34) 62%, rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.12);
+}
+.dive-card.lv-mid {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.20), rgba(62, 44, 8, 0.34) 62%, rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.12);
+}
+.dive-card.lv-bad {
+  border-color: rgba(251, 113, 133, 0.60);
+  background: linear-gradient(135deg, rgba(251, 113, 133, 0.22), rgba(66, 16, 26, 0.36) 62%, rgba(255, 255, 255, 0.035));
+  box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.12);
+}
+.dive-top { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; }
+.dive-title { font-size: 11.5px; font-weight: 800; color: #d3e8fb; letter-spacing: 0.01em; white-space: nowrap; }
+.dive-lvline { margin-top: 5px; }
+.dive-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px 3px 7px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2;
+  background: rgba(7, 14, 26, 0.55); border: 1px solid rgba(255, 255, 255, 0.16); color: #fff;
+  white-space: nowrap;
+}
+.dive-card.lv-good .dive-badge { border-color: rgba(52, 211, 153, 0.62); color: #b8ffe3; }
+.dive-card.lv-mid .dive-badge { border-color: rgba(251, 191, 36, 0.62); color: #ffe9ad; }
+.dive-card.lv-bad .dive-badge { border-color: rgba(251, 113, 133, 0.65); color: #ffd0d8; }
+.dive-when { font-size: 10px; color: #9db6cf; white-space: nowrap; }
+.dive-msg { margin-top: 4px; font-size: 13px; font-weight: 700; line-height: 1.4; letter-spacing: -0.01em; color: #f3fbff; }
+.dive-metrics { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; }
+.dive-metrics.n4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dive-metrics.n2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 220px; }
+.dchip2 {
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+  padding: 2px 5px; border-radius: 8px; min-width: 0;
+  background: rgba(7, 14, 26, 0.42); border: 1px solid rgba(150, 205, 255, 0.14);
+  font-size: 10px; color: #b9cfe4; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.dchip2 b { color: #fff; font-weight: 800; }
+.dive-longnote {
+  margin-top: 5px; padding: 4px 8px; border-radius: 8px;
+  background: rgba(255, 189, 74, 0.13); border: 1px solid rgba(255, 189, 74, 0.36);
+  color: #ffd58a; font-size: 10.5px; font-weight: 700; line-height: 1.35;
+}
+.dive-aux { margin-top: 5px; display: flex; flex-direction: column; gap: 1px; }
+.daux-row { font-size: 11px; color: #c8dbee; line-height: 1.4; }
+.daux-row b { color: #fff; font-weight: 700; }
+.dive-safety { margin-top: 5px; font-size: 9.5px; color: #8aa3bd; line-height: 1.45; }
+.dive-sec { padding-top: 2px; }
+.dtitle-sub { font-size: 10px; font-weight: 500; color: #8fa8c4; margin-left: 4px; }
+.dive-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.ditem {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  height: 34px; padding: 0 7px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(140, 200, 255, 0.13);
+  color: #dbeaf9; font-size: 12px; text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ditem:hover { background: rgba(255, 255, 255, 0.09); }
+.ditem.lv-good { border-color: rgba(52, 211, 153, 0.36); }
+.ditem.lv-mid { border-color: rgba(251, 191, 36, 0.38); }
+.ditem.lv-bad { border-color: rgba(251, 113, 133, 0.42); }
+.ditem.active { border-color: #38d5ff; background: rgba(56, 213, 255, 0.14); }
+.ditem .dlight { flex: 0 0 auto; font-size: 11px; line-height: 1; }
+.ditem .dname { flex: 0 0 auto; font-weight: 700; font-size: 12px; white-space: nowrap; }
+.ditem .dval { margin-left: auto; font-size: 9.5px; color: #96b2cd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 

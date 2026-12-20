@@ -93,6 +93,7 @@
       <button id="shClose" class="icon-btn" aria-label="상세 닫기">✕</button>
     </div>
   </div>
+  <div id="shDive" class="dive-card" hidden></div>
   <div id="shNow" class="now-grid"></div>
   <div class="sheet-tabs">
     <button class="stab active" data-tab="hourly">시간별 (24시간)</button>
@@ -127,6 +128,10 @@
     <button id="drawerClose" class="icon-btn" aria-label="레이어 메뉴 닫기">✕</button>
   </div>
   <div class="drawer-body">
+    <section class="dsec dive-sec" id="diveSec" hidden>
+      <div class="dtitle">🤿 다이빙 적합도 <span id="diveSecNote" class="dtitle-sub"></span></div>
+      <div id="diveList" class="dive-list"></div>
+    </section>
     <section class="dsec">
       <div class="dtitle">강수 · 레이더</div>
       <button class="drow" id="drawerRadar">

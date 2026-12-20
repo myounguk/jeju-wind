@@ -127,6 +127,7 @@
 
   function $(id) { return document.getElementById(id); }
   var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shHint, shClose, shFav;
+  var shDive, diveSec, diveList, diveSecNote;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
   var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl, longBadge;
   var radarBar, radarLiveBtn, radarInfo;
@@ -236,6 +237,150 @@
     return { n: '–', u: '' };
   }
   function fmtOpt(v, dec, unit) { return (v == null || isNaN(v)) ? '–' : v.toFixed(dec) + unit; }
+
+  /* =========================================================
+   *  🤿 스쿠버 다이빙 적합도 (Dive Index)
+   *  현재 선택 시각의 풍속·돌풍·파고·너울로 초보 다이버 입수 적합도를 판정.
+   *  파도/너울 데이터가 없는 11~30일 장기 구간은 바람(풍속·돌풍) 기준으로 판정.
+   * ========================================================= */
+  var DIVE_TH = {
+    good: { wave: 0.8, swell: 0.6, wind: 6, gust: 9 },
+    mid: { wave: 1.3, swell: 1.0, wind: 9, gust: 13 }
+  };
+  var DIVE_LV = {
+    good: { emoji: '🟢', name: '좋음', tag: '입수 무난', msg: '잔잔해서 초보 다이버도 입수하기 좋은 날이에요' },
+    mid: { emoji: '🟡', name: '보통', tag: '포인트·컨디션 확인', msg: '약간 출렁임이 있어요 · 바람 막는 포인트와 강사 안내를 확인하세요' },
+    bad: { emoji: '🔴', name: '주의', tag: '입수 비추천', msg: '파도나 바람이 강해요 · 초보 다이버 입수는 피하는 편이 안전해요' }
+  };
+  var DIVE_SAFETY = '※ 예보 기반 참고용이며, 실제 입수 가능 여부는 당일 현지 다이빙샵·강사 판단을 우선해 주세요.';
+  /* 서랍 다이빙 포인트 목록: 제주 연안 지점 우선순위 */
+  var DIVE_SPOT_IDS = ['beomseom', 'munseom', 'seopseom', 'jiguido', 'seogwipo', 'jungmun', 'marado', 'udo', 'gimnyeong', 'seongsan', 'gosan', 'hyeopjae'];
+  /* 서귀포 남쪽 포인트: 북풍 계열이 막아 주고 남풍 계열이 정면으로 들어옴 */
+  var DIVE_SOUTH_IDS = { beomseom: 1, munseom: 1, seopseom: 1, jiguido: 1, seogwipo: 1, jungmun: 1, marado: 1 };
+
+  function diveNum(v) { return (v == null) ? NaN : +v; }
+  function divePass(v, lim) { return v !== v ? true : (v <= lim + 1e-6); }
+  function diveSuitTip(sst) {
+    if (sst !== sst) return '';
+    if (sst < 18) return '드라이슈트·7mm 권장';
+    if (sst < 22) return '5mm+후드베스트';
+    return '3~5mm';
+  }
+  function isSouthJeju(placeId, lat, lon) {
+    if (placeId) return !!DIVE_SOUTH_IDS[placeId];
+    return lat === lat && lon === lon && lat >= 33.05 && lat <= 33.32 && lon >= 126.15 && lon <= 126.72;
+  }
+  function diveEvaluate(fc, maAll, times, hour, ctx) {
+    if (!fc || !times || !times.length) return null;
+    var h = clamp(Math.round(hour), 0, times.length - 1);
+    var t = times[h];
+    var ws = fc.ws ? diveNum(fc.ws[h]) : NaN;
+    var wd = fc.wd ? diveNum(fc.wd[h]) : NaN;
+    var wg = fc.wg ? diveNum(fc.wg[h]) : NaN;
+    var mi = maIdxForTime(t);
+    var maOk = !!(maAll && mi >= 0);
+    var wh = maOk && maAll.wh ? diveNum(maAll.wh[mi]) : NaN;
+    var sh = maOk && maAll.sh ? diveNum(maAll.sh[mi]) : NaN;
+    var sst = maOk && maAll.sst ? diveNum(maAll.sst[mi]) : NaN;
+    var wdir = maOk && maAll.wdir ? diveNum(maAll.wdir[mi]) : NaN;
+    var sdir = maOk && maAll.sdir ? diveNum(maAll.sdir[mi]) : NaN;
+    var seaOk = (wh === wh) || (sh === sh);
+    if (ws !== ws && wg !== wg && !seaOk) return null;
+    var windOnly = !seaOk;
+    var level;
+    if (divePass(wh, DIVE_TH.good.wave) && divePass(sh, DIVE_TH.good.swell) && divePass(ws, DIVE_TH.good.wind) && divePass(wg, DIVE_TH.good.gust)) level = 'good';
+    else if (divePass(wh, DIVE_TH.mid.wave) && divePass(sh, DIVE_TH.mid.swell) && divePass(ws, DIVE_TH.mid.wind) && divePass(wg, DIVE_TH.mid.gust)) level = 'mid';
+    else level = 'bad';
+    var note = '';
+    if (windOnly) {
+      var maLastT = (data && data.ma && data.ma.times && data.ma.times.length) ? data.ma.times[data.ma.times.length - 1] : null;
+      var beyond = maLastT ? (t > maLastT) : (h >= 240);
+      note = beyond ? '파도 예보 없음(10일 초과)' : '파도 자료 없음';
+    }
+    var dv = { level: level, ws: ws, wd: wd, wg: wg, wh: wh, sh: sh, sst: sst, wdir: wdir, sdir: sdir, windOnly: windOnly, note: note, tIdx: h, t: t };
+    dv.suit = diveSuitTip(sst);
+    dv.dirText = diveDirText(dv, ctx);
+    return dv;
+  }
+  function diveDirText(dv, ctx) {
+    var windName = (dv.wd === dv.wd) ? dirName(dv.wd) : null;
+    var waveDeg = (dv.wdir === dv.wdir) ? dv.wdir : dv.sdir;
+    var waveName = (waveDeg === waveDeg) ? dirName(waveDeg) : null;
+    var parts = [];
+    if (windName) {
+      if (isSouthJeju(ctx && ctx.placeId, ctx ? ctx.lat : NaN, ctx ? ctx.lon : NaN)) {
+        if (windName === '북' || windName === '북서' || windName === '북동') parts.push(windName + '풍이라 서귀포 남쪽(범섬·문섬)은 비교적 막혀요');
+        else if (windName === '남' || windName === '남서' || windName === '남동') parts.push(windName + '풍이라 서귀포 남쪽 포인트가 바람을 정면으로 받아요');
+        else parts.push(windName + '풍이라 서귀포 남쪽은 옆바람이에요 · 포인트별 차이를 확인하세요');
+      } else {
+        parts.push('바람은 ' + windName + '쪽에서 불어요');
+      }
+      if (waveName) parts.push('파도는 ' + waveName + '쪽에서 밀려와요');
+    } else if (waveName) {
+      parts.push('파도는 ' + waveName + '쪽에서 밀려와요 · 바람 방향은 확인 중');
+    } else {
+      parts.push('바람·파도 방향 확인');
+    }
+    return parts.join(' · ');
+  }
+  function diveLevelTitle(dv) {
+    var lv = DIVE_LV[dv.level];
+    return '다이빙 적합도 ' + lv.emoji + ' ' + lv.name + (dv.windOnly ? ' (' + dv.note + '·바람 기준)' : '');
+  }
+  function diveCardHTML(dv, tStr) {
+    var lv = DIVE_LV[dv.level];
+    var chips = [];
+    if (dv.wh === dv.wh) chips.push('<span class="dchip2">🌊 파고 <b>' + fmtOpt(dv.wh, 1, 'm') + '</b></span>');
+    if (dv.sh === dv.sh) chips.push('<span class="dchip2">🌊 너울 <b>' + fmtOpt(dv.sh, 1, 'm') + '</b></span>');
+    if (dv.ws === dv.ws) chips.push('<span class="dchip2">💨 바람 <b>' + fmtOpt(dv.ws, 1, 'm/s') + '</b></span>');
+    if (dv.wg === dv.wg) chips.push('<span class="dchip2">🌪️ 돌풍 <b>' + fmtOpt(dv.wg, 1, 'm/s') + '</b></span>');
+    var metricsCls = chips.length === 4 ? ' n4' : (chips.length === 2 ? ' n2' : '');
+    var longNote = dv.windOnly ? '<div class="dive-longnote">⚠️ ' + escHtml(dv.note) + ' · 바람 기준으로 판정했어요</div>' : '';
+    var aux = '';
+    if (dv.sst === dv.sst) aux += '<div class="daux-row">🌡️ 수온 <b>' + dv.sst.toFixed(1) + '°C</b> · ' + escHtml(dv.suit) + '</div>';
+    else if (dv.windOnly) aux += '<div class="daux-row">🌡️ 수온 예보 없음</div>';
+    aux += '<div class="daux-row">🧭 ' + escHtml(dv.dirText) + '</div>';
+    return '<div class="dive-top"><span class="dive-title">🤿 다이빙 적합도</span>' +
+      '<span class="dive-when">' + escHtml(fmtMDD(tStr) + ' ' + fmtHM(tStr)) + ' 기준</span></div>' +
+      '<div class="dive-lvline"><span class="dive-badge">' + lv.emoji + ' ' + lv.name + ' · ' + lv.tag + '</span></div>' +
+      '<div class="dive-msg">' + escHtml(lv.msg) + '</div>' +
+      (chips.length ? '<div class="dive-metrics' + metricsCls + '">' + chips.join('') + '</div>' : '') + longNote +
+      '<div class="dive-aux">' + aux + '</div>' +
+      '<div class="dive-safety">' + escHtml(DIVE_SAFETY) + '</div>';
+  }
+  function setDiveCard(dv, tStr) {
+    if (!shDive) return;
+    if (!dv) { shDive.hidden = true; shDive.innerHTML = ''; shDive.className = 'dive-card'; return; }
+    shDive.hidden = false;
+    shDive.className = 'dive-card lv-' + dv.level;
+    shDive.innerHTML = diveCardHTML(dv, tStr);
+  }
+  function renderDiveList() {
+    if (!diveSec || !diveList) return;
+    if (!data) { diveSec.hidden = true; return; }
+    var html = '', shown = 0, anyLong = false;
+    for (var i = 0; i < DIVE_SPOT_IDS.length; i++) {
+      var pl = placeById(DIVE_SPOT_IDS[i]);
+      if (!pl) continue;
+      var fc = data.points[pl.pIdx];
+      var ma = data.ma ? data.ma.points[pl.pIdx] : null;
+      var dv = diveEvaluate(fc, ma, data.times, state.hour, { placeId: pl.place.id, lat: pl.place.lat, lon: pl.place.lon });
+      if (!dv) continue;
+      shown++;
+      if (dv.windOnly) anyLong = true;
+      var lv = DIVE_LV[dv.level];
+      var val = dv.wh === dv.wh ? '🌊 ' + dv.wh.toFixed(1) + 'm' : (dv.ws === dv.ws ? '💨 ' + dv.ws.toFixed(1) + 'm/s' : '');
+      var active = (state.detail && state.detail.placeId === pl.place.id) ? ' active' : '';
+      html += '<button class="ditem lv-' + dv.level + active + '" data-place="' + escHtml(pl.place.id) + '" title="' + escHtml(diveLevelTitle(dv)) + '">' +
+        '<span class="dlight" aria-hidden="true">' + lv.emoji + '</span><span class="dname">' + escHtml(pl.place.name) + '</span><span class="dval">' + val + '</span></button>';
+    }
+    if (!shown) { diveSec.hidden = true; diveList.innerHTML = ''; return; }
+    diveSec.hidden = false;
+    diveList.innerHTML = html;
+    if (diveSecNote) {
+      diveSecNote.textContent = fmtShort(data.times[state.hour]) + ' 기준' + (anyLong ? ' · 일부 파도 예보 없음(10일 초과)' : '') + ' · 탭하면 상세';
+    }
+  }
 
   function accSum(arr, hour) {
     if (!arr || !arr.length) return NaN;
@@ -426,7 +571,8 @@
       get layers() { return { base: baseLayer, osm: osmLayer, radar: radarLayer }; },
       get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
       get viewCacheSize() { return viewCache.size; },
-      get particleCount() { return particles.length; }
+      get particleCount() { return particles.length; },
+      diveEvaluate: diveEvaluate
     };
   }
 
@@ -1595,7 +1741,7 @@
   }
 
   function updateBadges() {
-    if (!data || !badges.length) return;
+    if (!data || !badges.length) { renderDiveList(); return; }
     var vk = badgeVarKey();
     var vdef = VARS[vk];
     var layer = vdef.layer;
@@ -1603,12 +1749,16 @@
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
       var val = badgeValue(i, vk, hour);
-      var key = vk + '|' + state.alt + '|' + hour + '|' + state.units + '|' + val.fmt.n + '|' + (val.dir === val.dir ? Math.round(val.dir) : '-');
+      var dive = (b.place.kind === 'jeju')
+        ? diveEvaluate(data.points[b.pIdx], data.ma ? data.ma.points[b.pIdx] : null, data.times, hour, { placeId: b.place.id, lat: b.place.lat, lon: b.place.lon })
+        : null;
+      var key = vk + '|' + state.alt + '|' + hour + '|' + state.units + '|' + val.fmt.n + '|' + (val.dir === val.dir ? Math.round(val.dir) : '-') + '|' + (dive ? dive.level : '');
       if (b.lastKey !== key) {
         var arrow = (val.dir != null && val.dir === val.dir)
           ? '<span class="b-arrow" style="transform:rotate(' + ((val.dir + 180) % 360).toFixed(0) + 'deg)">▲</span>'
           : '<span class="b-dot"></span>';
-        b.el.innerHTML = '<span class="b-name">' + escHtml(b.place.name) + '</span>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
+        b.el.innerHTML = (dive ? '<span class="b-dive lv-' + dive.level + '"></span>' : '') + '<span class="b-name">' + escHtml(b.place.name) + '</span>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
+        if (dive) b.el.title = diveLevelTitle(dive); else b.el.removeAttribute('title');
         b.lastKey = key;
       }
       b.el.classList.toggle('l-wave', layer === 'wave');
@@ -1617,6 +1767,7 @@
       b.el.classList.toggle('active', !!(state.detail && state.detail.placeId === b.place.id));
     }
     layoutBadges();
+    renderDiveList();
   }
 
   var badgeQueued = false;
@@ -2474,11 +2625,13 @@
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
 
     if (d.loading) {
+      setDiveCard(null);
       shNow.innerHTML = ''; shHint.textContent = '';
       shList.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
       return;
     }
     if (d.error) {
+      setDiveCard(null);
       shNow.innerHTML = ''; shHint.textContent = '';
       shList.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
       return;
@@ -2501,6 +2654,9 @@
     var t2 = fc.t2[hour], pp = fc.pp[hour], pr = fc.pr[hour], wc = fc.wc[hour];
     var wh = ma ? ma.wh[mi] : NaN, wdir = ma ? ma.wdir[mi] : NaN, wp = ma ? ma.wp[mi] : NaN;
     var sh = ma ? ma.sh[mi] : NaN, sdir = ma ? ma.sdir[mi] : NaN, sp = ma ? ma.sp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
+
+    /* 🤿 다이빙 적합도 카드 (상세 상단) */
+    setDiveCard(diveEvaluate(fc, maAll, times, hour, { placeId: d.placeId, lat: d.lat, lon: d.lon }), tStr);
 
     var w = windParts(wnd.sp), g = windParts(wg);
     var wmo = wmoInfo(wc);
@@ -2807,6 +2963,12 @@
     drawerBackdrop.addEventListener('click', closeDrawer);
     drawerRadar.addEventListener('click', function () { closeDrawer(); enterRadar(); });
     drawer.addEventListener('click', function (e) {
+      var ditem = e.target.closest('.ditem');
+      if (ditem) {
+        var pid = ditem.dataset.place;
+        if (data && placeById(pid)) { openPlaceDetail(pid); closeDrawer(); }
+        return;
+      }
       var chip = e.target.closest('.dchip');
       if (chip) {
         setVar(chip.dataset.var);
@@ -2895,7 +3057,7 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
     timeMain = $('timeMain'); timeSub = $('timeSub'); dockNow = $('dockNow');
     hourSlider = $('hourSlider'); dayPills = $('dayPills'); playBtn = $('playBtn');
@@ -2905,6 +3067,7 @@
     dockEl = $('dock'); layerWrap = $('layerWrap'); topbarEl = $('topbar');
     radarBar = $('radarBar'); radarLiveBtn = $('radarLiveBtn'); radarInfo = $('radarInfo');
     drawer = $('drawer'); drawerBackdrop = $('drawerBackdrop'); drawerClose = $('drawerClose'); drawerRadar = $('drawerRadar');
+    diveSec = $('diveSec'); diveList = $('diveList'); diveSecNote = $('diveSecNote');
     dUnitSeg = $('dUnitSeg'); altSeg = $('altSeg'); swParticles = $('swParticles'); swIsobars = $('swIsobars');
     searchModal = $('searchModal'); searchInput = $('searchInput'); searchClose = $('searchClose');
     searchResults = $('searchResults'); searchStatus = $('searchStatus'); favList = $('favList');
