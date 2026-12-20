@@ -143,6 +143,10 @@
   var fieldCache = new Map();
   var uvCache = new Map();
   var pointCache = new Map();
+  var viewCache = new Map(); // sig → { stamp, fc, ma, aq } (viewport grid responses, TTL 15분)
+  var VIEW_CACHE_TTL = 15 * 60 * 1000;
+  var viewAbort = null, ensAbort = null, pointAbort = null, pointSeq = 0;
+  var isMapMoving = false;
   var viewTimer = null, viewSeq = 0, ensTimer = null, viewReadySeq = 0;
   var radarTimer = null, playTimer = null;
   var searchTimer = null, searchSeq = 0;
@@ -372,15 +376,35 @@
 
     pickMarker = L.circleMarker([33.36, 126.53], { radius: 7, color: '#ffffff', weight: 2.5, fillColor: '#38d5ff', fillOpacity: 0.95, interactive: false, pane: 'markerPane' });
 
-    map.on('move zoom', function () { positionCanvases(); scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); });
+    map.on('movestart zoomstart', function () {
+      isMapMoving = true;
+      suspendCanvasLayers();
+    });
+    map.on('move zoom', function () {
+      positionCanvases();
+      if (!isMapMoving) { scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); }
+    });
     map.on('moveend zoomend', function () {
-      positionCanvases(); scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout();
+      if (isMapMoving) {
+        isMapMoving = false; /* zoomend fires before moveend: resume exactly once when motion ends */
+        resumeCanvasLayers();
+      }
+      positionCanvases();
+      scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout();
       setZoomFar();
-      if (data && state.mapReady) scheduleViewLoad(500);
+      if (data && state.mapReady) scheduleViewLoad(900);
     });
     map.on('click', function (e) { openCoordDetail(e.latlng.lat, e.latlng.lng, null); });
     state.mapReady = true;
-    window.__jw = { map: map };
+    window.__jw = {
+      map: map,
+      get data() { return data; },
+      get state() { return state; },
+      get isMoving() { return isMapMoving; },
+      get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
+      get viewCacheSize() { return viewCache.size; },
+      get particleCount() { return particles.length; }
+    };
   }
 
   function setZoomFar() {
@@ -395,6 +419,34 @@
     L.DomUtil.setPosition(heatCanvas, tl);
     L.DomUtil.setPosition(particleCanvas, tl);
     L.DomUtil.setPosition(isobarCanvas, tl);
+  }
+
+  function clearMapCanvas(canvas, ctx) {
+    if (!canvas || !ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+  /* Called on movestart/zoomstart: wipe trails and hide overlay layers so the map never smears or ghosts. */
+  function suspendCanvasLayers() {
+    clearMapCanvas(heatCanvas, heatCtx);
+    clearMapCanvas(particleCanvas, particleCtx);
+    clearMapCanvas(isobarCanvas, isobarCtx);
+    if (heatCanvas) heatCanvas.style.visibility = 'hidden';
+    if (particleCanvas) particleCanvas.style.visibility = 'hidden';
+    if (isobarCanvas) isobarCanvas.style.visibility = 'hidden';
+    lastFrameTs = 0;
+  }
+  /* Called on moveend/zoomend: re-sync canvas size/origin, respawn particles inside the new viewport, redraw. */
+  function resumeCanvasLayers() {
+    if (heatCanvas) heatCanvas.style.visibility = '';
+    if (particleCanvas) particleCanvas.style.visibility = '';
+    if (isobarCanvas) isobarCanvas.style.visibility = '';
+    resizeCanvases();
+    resetParticles();
+    lastFrameTs = 0;
   }
 
   function fitJeju() {
@@ -439,14 +491,38 @@
     return 'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) + '&hourly=wind_speed_10m,wind_direction_10m,temperature_2m,precipitation&forecast_days=30&models=gfs_seamless&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
   }
 
-  function fetchJson(url, timeoutMs) {
+  function fetchJson(url, timeoutMs, outerSignal) {
     var ctl = new AbortController();
+    if (outerSignal && outerSignal.aborted) {
+      var ae = new Error('Aborted'); ae.name = 'AbortError';
+      return Promise.reject(ae);
+    }
+    var onOuter = null;
+    if (outerSignal) {
+      onOuter = function () { try { ctl.abort(); } catch (e) {} };
+      outerSignal.addEventListener('abort', onOuter, { once: true });
+    }
+    function cleanup() {
+      clearTimeout(t);
+      if (outerSignal && onOuter) outerSignal.removeEventListener('abort', onOuter);
+    }
     var t = setTimeout(function () { ctl.abort(); }, timeoutMs || 30000);
     return fetch(url, { signal: ctl.signal, cache: 'no-store' }).then(function (r) {
-      clearTimeout(t);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }, function (err) { clearTimeout(t); throw err; });
+      if (!r.ok) {
+        cleanup();
+        var err = new Error('HTTP ' + r.status);
+        err.status = r.status;
+        throw err;
+      }
+      return r.json().then(function (j) { cleanup(); return j; }, function (e) { cleanup(); throw e; });
+    }, function (err) { cleanup(); throw err; });
+  }
+
+  /* Promise.allSettled equivalent: one failed sub-request must never reject the whole batch. */
+  function allSettled(list) {
+    return Promise.all(list.map(function (p) {
+      return Promise.resolve(p).then(function (v) { return { ok: true, value: v }; }, function (e) { return { ok: false, reason: e }; });
+    }));
   }
 
   function toF32(arr) {
@@ -508,12 +584,41 @@
     var gridN = coords.length;
     places.forEach(function (p) { coords.push({ lat: p.lat, lon: p.lon }); });
     var sig = lats.map(function (x) { return x.toFixed(3); }).join(',') + '|' + lons.map(function (x) { return x.toFixed(3); }).join(',') + '|' + places.map(function (p) { return p.id; }).join(',');
-    return { lats: lats, lons: lons, nlat: GRID_ROWS, nlon: GRID_COLS, gridN: gridN, coords: coords, places: places, sig: sig };
+    return {
+      lats: lats, lons: lons, nlat: GRID_ROWS, nlon: GRID_COLS, gridN: gridN, coords: coords, places: places, sig: sig,
+      bounds: { south: south, north: north, west: west, east: east },
+      cover: { south: s2, north: n2, west: w2, east: e2 }
+    };
+  }
+
+  /* A small pan/zoom that stays inside the loaded grid (padded 8%) and adds no new places needs no network fetch. */
+  function isCoveredByData(v) {
+    if (!data || !data.cover) return false;
+    var cov = data.cover, b = v.bounds;
+    if (b.south < cov.south + 1e-6 || b.north > cov.north - 1e-6 || b.west < cov.west + 1e-6 || b.east > cov.east - 1e-6) return false;
+    for (var i = 0; i < v.places.length; i++) {
+      var id = v.places[i].id, found = false;
+      for (var j = 0; j < data.places.length; j++) { if (data.places[j].place.id === id) { found = true; break; } }
+      if (!found) return false;
+    }
+    return true;
+  }
+
+  function viewCacheGet(sig) {
+    var e = viewCache.get(sig);
+    if (!e) return null;
+    if (Date.now() - e.stamp > VIEW_CACHE_TTL) { viewCache.delete(sig); return null; }
+    return e;
+  }
+  function viewCacheSet(sig, fcRaw, maRaw, aqRaw) {
+    viewCache.delete(sig);
+    viewCache.set(sig, { stamp: Date.now(), fc: fcRaw, ma: maRaw, aq: aqRaw });
+    while (viewCache.size > 6) viewCache.delete(viewCache.keys().next().value);
   }
 
   function scheduleViewLoad(delay) {
     clearTimeout(viewTimer);
-    viewTimer = setTimeout(function () { loadView(false, false); }, delay == null ? 500 : delay);
+    viewTimer = setTimeout(function () { loadView(false, false); }, delay == null ? 900 : delay);
   }
 
   function setViewLoading(on) {
@@ -571,52 +676,90 @@
     return res;
   }
 
+  function buildViewData(fcRaw, maRaw, aqRaw, v) {
+    var coords = v.coords;
+    var fcList = Array.isArray(fcRaw) ? fcRaw : [fcRaw];
+    if (fcList.length !== coords.length) throw new Error('예보 응답 개수가 맞지 않습니다 (' + fcList.length + '/' + coords.length + ')');
+    if (!fcList[0] || !fcList[0].hourly || !fcList[0].hourly.time) throw new Error('예보 응답 형식이 올바르지 않습니다');
+    var times = fcList[0].hourly.time;
+    var fcPoints = fcList.map(function (p) { return newFcPoint(p.hourly || {}); });
+    var ma = null;
+    if (maRaw) {
+      var maList = Array.isArray(maRaw) ? maRaw : [maRaw];
+      if (maList.length === coords.length && maList[0] && maList[0].hourly && maList[0].hourly.time) ma = { times: maList[0].hourly.time, points: maList.map(function (p) { return newMaPoint(p.hourly || {}); }) };
+    }
+    var aq = null;
+    if (aqRaw) {
+      var aqList = Array.isArray(aqRaw) ? aqRaw : [aqRaw];
+      if (aqList.length === coords.length && aqList[0] && aqList[0].hourly && aqList[0].hourly.time) aq = { times: aqList[0].hourly.time, points: aqList.map(function (p) { return newAqPoint(p.hourly || {}); }) };
+    }
+    var nd = {
+      times: times, points: fcPoints, gridLats: v.lats, gridLons: v.lons, nlat: v.nlat, nlon: v.nlon, gridN: v.gridN,
+      places: v.places.map(function (pl, i) { return { place: pl, pIdx: v.gridN + i }; }),
+      ma: ma, aq: aq, viewSig: v.sig, cover: v.cover, ready: true,
+      ensStatus: 'pending', splitHour: times.length, maLast: null, fcLast: null, aqLast: null,
+      _ensRetried: false, _maMap: null, _aqMap: null
+    };
+    nd._maMap = ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null;
+    nd._aqMap = aq ? new Map(aq.times.map(function (t, i) { return [t, i]; })) : null;
+    nd.maLast = marineLastValidOf(nd);
+    nd.aqLast = aqLastValidOf(nd);
+    nd.fcLast = computeFcLastOf(nd);
+    return nd;
+  }
+
   function loadView(isInitial, force) {
     if (!map) return;
     var v = computeView();
-    if (!force && data && data.viewSig === v.sig) return;
+    if (!force) {
+      if (data && data.viewSig === v.sig) return;
+      if (data && isCoveredByData(v)) return; // small pan/zoom still inside the loaded grid — no refetch
+    }
     var seq = ++viewSeq;
     clearTimeout(ensTimer);
+    if (ensAbort) { try { ensAbort.abort(); } catch (e) {} ensAbort = null; }
+    if (viewAbort) { try { viewAbort.abort(); } catch (e) {} viewAbort = null; }
+
+    /* 15-minute in-memory cache of viewport grid responses keyed by rounded bounds signature. */
+    var cached = force ? null : viewCacheGet(v.sig);
+    if (cached) {
+      try {
+        var ndc = buildViewData(cached.fc, cached.ma, cached.aq, v);
+        applyViewData(ndc, isInitial, false);
+        return;
+      } catch (ec) { console.warn('cached view invalid', ec); viewCache.delete(v.sig); }
+    }
+
     if (isInitial && !data) showLoader(true, '바람·파도 데이터를 불러오는 중…');
     else setViewLoading(true);
 
+    var ctl = new AbortController();
+    viewAbort = ctl;
+    var sig = ctl.signal;
     var coords = v.coords;
-    var fcReq = fetchJson(forecastUrl(coords), 40000);
-    var maReq = fetchJson(marineUrl(coords), 40000).catch(function (e) { console.warn('marine fetch failed', e); return null; });
-    var aqReq = fetchJson(airQualityUrl(coords), 30000).catch(function (e) { console.warn('aq fetch failed', e); return null; });
+    var fcReq = fetchJson(forecastUrl(coords), 40000, sig);
+    var maReq = fetchJson(marineUrl(coords), 40000, sig);
+    var aqReq = fetchJson(airQualityUrl(coords), 30000, sig);
 
-    Promise.all([fcReq, maReq, aqReq]).then(function (res) {
-      if (seq !== viewSeq) return;
-      var fcRaw = res[0], maRaw = res[1], aqRaw = res[2];
-      var fcList = Array.isArray(fcRaw) ? fcRaw : [fcRaw];
-      if (fcList.length !== coords.length) throw new Error('예보 응답 개수가 맞지 않습니다 (' + fcList.length + '/' + coords.length + ')');
-      var times = fcList[0].hourly.time;
-      var fcPoints = fcList.map(function (p) { return newFcPoint(p.hourly); });
-      var ma = null;
-      if (maRaw) {
-        var maList = Array.isArray(maRaw) ? maRaw : [maRaw];
-        if (maList.length === coords.length) ma = { times: maList[0].hourly.time, points: maList.map(function (p) { return newMaPoint(p.hourly); }) };
-      }
-      var aq = null;
-      if (aqRaw) {
-        var aqList = Array.isArray(aqRaw) ? aqRaw : [aqRaw];
-        if (aqList.length === coords.length) aq = { times: aqList[0].hourly.time, points: aqList.map(function (p) { return newAqPoint(p.hourly); }) };
-      }
-      var nd = {
-        times: times, points: fcPoints, gridLats: v.lats, gridLons: v.lons, nlat: v.nlat, nlon: v.nlon, gridN: v.gridN,
-        places: v.places.map(function (pl, i) { return { place: pl, pIdx: v.gridN + i }; }),
-        ma: ma, aq: aq, viewSig: v.sig, ready: true,
-        ensStatus: 'pending', splitHour: times.length, maLast: null, fcLast: null, aqLast: null,
-        _ensRetried: false, _maMap: null, _aqMap: null
-      };
-      nd._maMap = ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null;
-      nd._aqMap = aq ? new Map(aq.times.map(function (t, i) { return [t, i]; })) : null;
-      nd.maLast = marineLastValidOf(nd);
-      nd.aqLast = aqLastValidOf(nd);
-      nd.fcLast = computeFcLastOf(nd);
+    /* v1/forecast is primary; marine / air-quality failing (or 429) must not kill the forecast layer. */
+    allSettled([fcReq, maReq, aqReq]).then(function (res) {
+      if (seq !== viewSeq) return; // superseded by a newer view load — ignore silently
+      if (viewAbort === ctl) viewAbort = null;
+      if (ctl.signal.aborted) return;
+      var fcRes = res[0], maRes = res[1], aqRes = res[2];
+      if (!fcRes.ok) throw fcRes.reason || new Error('forecast failed');
+      var fcRaw = fcRes.value;
+      var maRaw = maRes.ok ? maRes.value : null;
+      var aqRaw = aqRes.ok ? aqRes.value : null;
+      if (!maRes.ok) console.warn('marine fetch failed (forecast still shown)', maRes.reason);
+      if (!aqRes.ok) console.warn('air-quality fetch failed (forecast still shown)', aqRes.reason);
+      var nd = buildViewData(fcRaw, maRaw, aqRaw, v);
+      if (maRaw && aqRaw) viewCacheSet(v.sig, fcRaw, maRaw, aqRaw); // only cache complete responses
       applyViewData(nd, isInitial, force);
     }).catch(function (err) {
-      if (seq !== viewSeq) return;
+      if (seq !== viewSeq) return; // superseded — never show an error banner for an aborted fetch
+      if (viewAbort === ctl) viewAbort = null;
+      if (ctl.signal.aborted) return; // superseded by a newer view load — silent, no error banner
       console.error('view load failed', err);
       setViewLoading(false);
       if (!data) showLoaderError(err);
@@ -652,6 +795,24 @@
         var still = nd.places.some(function (pl) { return pl.place.id === state.detail.placeId; });
         if (!still) setDetail(null); else renderDetail();
       } else if (!state.detail.loading && !state.detail.error) {
+        var dd = state.detail;
+        if (dd.interpolated) {
+          var interp2 = interpolatePointDetail(dd.lat, dd.lon);
+          if (interp2) {
+            var baseFc = interp2.fc, baseMa = interp2.ma, baseTimes = interp2.times;
+            var pc2 = pointCache.get(dd.lat.toFixed(4) + ',' + dd.lon.toFixed(4));
+            if (dd.pointLoaded && pc2) {
+              baseFc = mergePointFc(baseFc, pc2.fc);
+              baseMa = mergePointMa(baseMa, pc2.ma);
+              if (pc2.times && pc2.times.length > baseTimes.length) baseTimes = pc2.times.slice();
+              if (pc2.ens) {
+                baseFc = applyEnsembleToDetailFc(baseFc, pc2.ens.ens, pc2.ens.times, pc2.ens.split);
+                baseTimes = pc2.ens.times.slice();
+              }
+            }
+            dd.fc = baseFc; dd.ma = baseMa; dd.times = baseTimes;
+          }
+        }
         renderDetail();
       }
     }
@@ -713,6 +874,9 @@
 
   function loadEnsemble(force) {
     if (!data) return Promise.resolve();
+    if (ensAbort) { try { ensAbort.abort(); } catch (e) {} }
+    var ectl = new AbortController();
+    ensAbort = ectl;
     data.ensStatus = 'loading';
     updateBrand();
     var curData = data;
@@ -734,7 +898,7 @@
       var c2 = [];
       for (var a = 0; a < data.nlat; a++) for (var b = 0; b < data.nlon; b++) c2.push({ lat: data.gridLats[a], lon: data.gridLons[b] });
       data.places.forEach(function (pl) { c2.push({ lat: pl.place.lat, lon: pl.place.lon }); });
-      return fetchJson(ensembleUrl(c2), 90000).then(function (raw) {
+      return fetchJson(ensembleUrl(c2), 90000, ectl.signal).then(function (raw) {
         if (data !== curData) return true;
         var list = Array.isArray(raw) ? raw : [raw];
         if (list.length !== c2.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + c2.length + ')');
@@ -749,11 +913,12 @@
       : useCache().then(function (hit) { if (!hit) return fetchNet(); });
     return chain.catch(function (err) {
       if (data !== curData) return;
-      console.warn('ensemble fetch failed', err);
+      if (ectl.signal.aborted) return; // superseded — silent
+      console.warn('ensemble fetch failed (14-day forecast still shown)', err);
       if (data.ensStatus === 'loading') {
         data.ensStatus = 'failed';
         updateBrand();
-        toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3600);
+        /* 15~30일 앙상블 실패·429는 조용히 14일까지 표시 (오류 배너 없음) */
         if (!data._ensRetried) {
           data._ensRetried = true;
           setTimeout(function () { if (data === curData) loadEnsemble(false); }, 25000);
@@ -812,7 +977,21 @@
     updateTimeUI(); updateLegend();
     scheduleHeat(); scheduleIsobar();
     updateBadges(); updateDockNow();
-    if (state.detail) renderDetail();
+    if (state.detail) {
+      var dd = state.detail;
+      if (!dd.placeId && dd.interpolated && !dd.loading && !dd.error) {
+        var interpE = interpolatePointDetail(dd.lat, dd.lon);
+        if (interpE) {
+          var fE = interpE.fc, mE = interpE.ma;
+          if (dd.pointLoaded) {
+            var pcE = pointCache.get(dd.lat.toFixed(4) + ',' + dd.lon.toFixed(4));
+            if (pcE) { fE = mergePointFc(fE, pcE.fc); mE = mergePointMa(mE, pcE.ma); }
+          }
+          dd.fc = fE; dd.ma = mE; dd.times = interpE.times;
+        }
+      }
+      renderDetail();
+    }
   }
 
   /* =========================================================
@@ -1224,10 +1403,16 @@
   function clearParticleCanvas() {
     if (particleCtx && pW && pH) particleCtx.clearRect(0, 0, pW, pH);
   }
+  function resetParticles() {
+    particles.length = 0;
+    clearMapCanvas(particleCanvas, particleCtx);
+    if (pW && pH) adjustParticleCount(); // respawn all particles inside the new viewport
+  }
 
   function particleFrame(ts) {
     requestAnimationFrame(particleFrame);
-    if (!data || !particleCtx || !pW || !pH) { lastFrameTs = ts; return; }
+    if (!data || !particleCtx || !pW || !pH) { lastFrameTs = 0; return; }
+    if (isMapMoving) { lastFrameTs = 0; return; } // paused while dragging/zooming — no trails, no ghosting
     var dt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) / 1000) : 0.016;
     lastFrameTs = ts;
     if (dt <= 0) return;
@@ -1873,6 +2058,10 @@
    * ========================================================= */
   function setDetail(d) {
     state.detail = d;
+    if (!d || d.placeId) {
+      /* closing the sheet or switching to a named place cancels any in-flight single-point request */
+      if (pointAbort) { try { pointAbort.abort(); } catch (e) {} pointAbort = null; }
+    }
     if (d) {
       sheetEl.classList.add('open');
       sheetEl.setAttribute('aria-hidden', 'false');
@@ -1912,6 +2101,173 @@
   }
   function detailTimes(d) { return d.placeId ? data.times : (d.times || data.times); }
 
+  var DETAIL_FC_KEYS = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
+  var DETAIL_MA_KEYS = ['wh', 'wdir', 'wp', 'sh', 'sdir', 'sp', 'sst'];
+
+  function gridWeightsFor(lat, lon) {
+    if (!data || !data.gridLats || !data.gridLons || !data.points || !data.points.length) return null;
+    var nlat = data.nlat, nlon = data.nlon, lats = data.gridLats, lons = data.gridLons;
+    if (!(nlat > 1) || !(nlon > 1)) return null;
+    var fy = (lat - lats[0]) / (lats[1] - lats[0]); fy = fy < 0 ? 0 : fy > nlat - 1 ? nlat - 1 : fy;
+    var fx = (lon - lons[0]) / (lons[1] - lons[0]); fx = fx < 0 ? 0 : fx > nlon - 1 ? nlon - 1 : fx;
+    var y0 = fy | 0, x0 = fx | 0;
+    var y1 = y0 + 1 < nlat ? y0 + 1 : y0, x1 = x0 + 1 < nlon ? x0 + 1 : x0;
+    var ty = fy - y0, tx = fx - x0;
+    return [
+      { i: y0 * nlon + x0, w: (1 - tx) * (1 - ty) },
+      { i: y0 * nlon + x1, w: tx * (1 - ty) },
+      { i: y1 * nlon + x0, w: (1 - tx) * ty },
+      { i: y1 * nlon + x1, w: tx * ty }
+    ];
+  }
+  function bilinearFromGrid(pts, key, h, wts) {
+    var s = 0, wsum = 0;
+    for (var k = 0; k < wts.length; k++) {
+      var w = wts[k].w; if (!w) continue;
+      var p = pts[wts[k].i]; var a = p ? p[key] : null;
+      var v = (a && h < a.length) ? a[h] : NaN;
+      if (v === v) { s += v * w; wsum += w; }
+    }
+    return wsum > 0 ? s / wsum : NaN;
+  }
+
+  /* Instant (0ms) bilinear forecast for a tapped point from the loaded viewport grid — never fails. */
+  function interpolatePointDetail(lat, lon) {
+    if (!data || !data.times || !data.points || !data.points.length) return null;
+    var wts = gridWeightsFor(lat, lon);
+    if (!wts) return null;
+    var N = data.times.length, i, h, valid = 0;
+    var fc = {};
+    for (var ki = 0; ki < DETAIL_FC_KEYS.length; ki++) {
+      var key = DETAIL_FC_KEYS[ki];
+      var arr = new Float32Array(N);
+      for (h = 0; h < N; h++) { var v = bilinearFromGrid(data.points, key, h, wts); arr[h] = v; if (v === v) valid++; }
+      fc[key] = arr;
+    }
+    var nearIdx = wts[0].i, bestW = wts[0].w;
+    for (i = 1; i < wts.length; i++) if (wts[i].w > bestW) { bestW = wts[i].w; nearIdx = wts[i].i; }
+    var wc = new Uint8Array(N); wc.fill(255);
+    var np = data.points[nearIdx];
+    if (np && np.wc) { var lim = Math.min(N, np.wc.length); for (h = 0; h < lim; h++) wc[h] = np.wc[h]; }
+    fc.wc = wc;
+
+    var ma = null;
+    if (data.ma && data.ma.times && data.ma.points && data.ma.points.length) {
+      ma = {};
+      var M = data.ma.times.length;
+      for (var mk = 0; mk < DETAIL_MA_KEYS.length; mk++) {
+        var mkey = DETAIL_MA_KEYS[mk];
+        var marr = new Float32Array(M);
+        for (var mh = 0; mh < M; mh++) marr[mh] = bilinearFromGrid(data.ma.points, mkey, mh, wts);
+        ma[mkey] = marr;
+      }
+    }
+    if (!valid) return null;
+    return { fc: fc, ma: ma, times: data.times.slice() };
+  }
+
+  /* Point values take precedence where valid; grid-interpolated values fill any gaps. */
+  function mergePointFc(baseFc, pointFc) {
+    if (!pointFc) return baseFc;
+    if (!baseFc) return pointFc;
+    var N = Math.max(baseFc.ws ? baseFc.ws.length : 0, pointFc.ws ? pointFc.ws.length : 0);
+    var out = {};
+    for (var ki = 0; ki < DETAIL_FC_KEYS.length; ki++) {
+      var k = DETAIL_FC_KEYS[ki];
+      var a = baseFc[k], b = pointFc[k];
+      var arr = new Float32Array(N);
+      for (var i = 0; i < N; i++) {
+        var bv = (b && i < b.length) ? b[i] : NaN;
+        if (bv === bv) arr[i] = bv;
+        else arr[i] = (a && i < a.length) ? a[i] : NaN;
+      }
+      out[k] = arr;
+    }
+    var wc = new Uint8Array(N); wc.fill(255);
+    for (var j = 0; j < N; j++) {
+      var pw = (pointFc.wc && j < pointFc.wc.length) ? pointFc.wc[j] : 255;
+      if (pw !== 255) wc[j] = pw;
+      else if (baseFc.wc && j < baseFc.wc.length) wc[j] = baseFc.wc[j];
+    }
+    out.wc = wc;
+    return out;
+  }
+  function mergePointMa(baseMa, pointMa) {
+    if (!pointMa) return baseMa;
+    if (!baseMa) return pointMa;
+    var N = baseMa.wh.length, out = {};
+    for (var ki = 0; ki < DETAIL_MA_KEYS.length; ki++) {
+      var k = DETAIL_MA_KEYS[ki];
+      var a = baseMa[k], b = pointMa[k];
+      var arr = new Float32Array(N);
+      for (var i = 0; i < N; i++) {
+        var bv = (b && i < b.length) ? b[i] : NaN;
+        if (bv === bv) arr[i] = bv;
+        else arr[i] = (a && i < a.length) ? a[i] : NaN;
+      }
+      out[k] = arr;
+    }
+    return out;
+  }
+  /* Overlay 15~30일 ensemble values onto the detail forecast for hours >= split (days 15+). */
+  function applyEnsembleToDetailFc(fc, ens, times, split) {
+    if (!ens || !fc) return fc;
+    var N = Math.max(fc.ws ? fc.ws.length : 0, ens.ws ? ens.ws.length : 0, times ? times.length : 0);
+    var out = {};
+    for (var ki = 0; ki < DETAIL_FC_KEYS.length; ki++) {
+      var k = DETAIL_FC_KEYS[ki];
+      var a = fc[k], e = ens[k];
+      var arr = new Float32Array(N);
+      for (var i = 0; i < N; i++) {
+        var ev = (e && i < e.length) ? e[i] : NaN;
+        if (ev === ev && i >= split) arr[i] = ev;
+        else arr[i] = (a && i < a.length) ? a[i] : NaN;
+      }
+      out[k] = arr;
+    }
+    var wc = new Uint8Array(N); wc.fill(255);
+    if (fc.wc) for (var j = 0; j < Math.min(N, fc.wc.length); j++) wc[j] = fc.wc[j];
+    out.wc = wc;
+    return out;
+  }
+
+  /* Ensemble for a tapped point is fetched lazily: only when the user actually looks at days 15~30. */
+  function maybeFetchPointEnsemble(d) {
+    if (!d || d.placeId || d.loading || d.error || !data) return;
+    var split = data.splitHour || 336;
+    var needEns = (state.sheetTab === 'daily') || (state.hour >= split && data.times.length > split);
+    if (!needEns) return;
+    if (d.ensState === 'loading' || d.ensState === 'ready' || d.ensState === 'failed') return;
+    d.ensState = 'loading';
+    var lat = d.lat, lon = d.lon, key = lat.toFixed(4) + ',' + lon.toFixed(4);
+    if (!pointAbort || pointAbort.signal.aborted) pointAbort = new AbortController();
+    var sig = pointAbort.signal;
+    fetchJson(ensemblePointUrl(lat, lon), 45000, sig).then(function (raw) {
+      if (state.detail !== d) return;
+      if (sig.aborted) return;
+      if (!raw || !raw.hourly || !raw.hourly.time) throw new Error('invalid point ensemble');
+      var baseTimes = d.times && d.times.length ? d.times : data.times;
+      var target = raw.hourly.time.length > baseTimes.length ? raw.hourly.time.slice() : baseTimes.slice();
+      var ens = alignEnsembleTo(raw.hourly, target);
+      var sp = data.splitHour || 336;
+      d.fc = applyEnsembleToDetailFc(d.fc, ens, target, sp);
+      d.times = target;
+      d.ensState = 'ready';
+      var pc = pointCache.get(key);
+      if (pc) {
+        pc.ens = { ens: ens, times: target, split: sp };
+        if (!pc.times || target.length > pc.times.length) pc.times = target.slice();
+        if (!pc.ma && d.ma) pc.ma = d.ma;
+      }
+      renderDetail(false);
+    }).catch(function (err) {
+      if (state.detail !== d) return;
+      if (sig.aborted) return;
+      console.warn('point ensemble failed (keeping current forecast)', err);
+      d.ensState = 'failed'; /* silent — interpolated/point forecast stays visible */
+    });
+  }
+
   function openCoordDetail(lat, lon, preferredName) {
     if (!data) return;
     stopPlay(); stopRadarPlay();
@@ -1922,20 +2278,61 @@
     }
     if (near >= 0 && best < 1.6 && placeById(CATALOG[near].id)) { openPlaceDetail(CATALOG[near].id); return; }
     markActiveBadge(null);
+
     var key = lat.toFixed(4) + ',' + lon.toFixed(4);
-    var base = { name: preferredName || '선택한 위치', lat: lat, lon: lon, placeId: null, kind: 'custom', loading: true, error: null, fc: null, ma: null, times: null };
+    if (pointAbort) { try { pointAbort.abort(); } catch (e) {} pointAbort = null; }
+    var ctl = new AbortController();
+    pointAbort = ctl;
+    var seq = ++pointSeq;
+
+    /* 1) Render the bilinearly interpolated forecast from the loaded grid immediately (0ms, never fails). */
+    var interp = interpolatePointDetail(lat, lon);
+    var base = {
+      name: preferredName || '선택한 위치', lat: lat, lon: lon, placeId: null, kind: 'custom',
+      loading: !interp, error: null,
+      fc: interp ? interp.fc : null, ma: interp ? interp.ma : null, times: interp ? interp.times : null,
+      interpolated: !!interp, pointLoaded: false, ensState: 'idle'
+    };
+
+    var cached = pointCache.get(key);
+    if (cached) {
+      base.fc = mergePointFc(base.fc, cached.fc);
+      base.ma = mergePointMa(base.ma, cached.ma);
+      base.loading = false; base.error = null; base.pointLoaded = true;
+      if (cached.times && (!base.times || cached.times.length > base.times.length)) base.times = cached.times.slice();
+      if (cached.ens) {
+        base.fc = applyEnsembleToDetailFc(base.fc, cached.ens.ens, cached.ens.times, cached.ens.split);
+        base.times = cached.ens.times.slice();
+        base.ensState = 'ready';
+      }
+      setDetail(base);
+      return;
+    }
+
     setDetail(base);
-    var p = pointCache.get(key);
-    if (p) { setDetail(Object.assign({}, base, { loading: false, fc: p.fc, ma: p.ma, times: p.times })); return; }
-    fetchPoint(lat, lon).then(function (pt) {
+
+    /* 2) Refine in the background with single-point forecast + marine (allSettled; failure stays silent). */
+    fetchPoint(lat, lon, ctl.signal).then(function (pt) {
+      if (seq !== pointSeq) return;
       pointCache.set(key, pt);
       if (pointCache.size > 30) pointCache.delete(pointCache.keys().next().value);
-      if (!state.detail || state.detail.lat !== lat || state.detail.lon !== lon) return;
-      setDetail(Object.assign({}, base, { loading: false, fc: pt.fc, ma: pt.ma, times: pt.times }));
+      if (ctl.signal.aborted) return;
+      var d = state.detail;
+      if (!d || d.placeId || Math.abs(d.lat - lat) > 1e-9 || Math.abs(d.lon - lon) > 1e-9) return;
+      d.fc = mergePointFc(d.fc, pt.fc);
+      d.ma = mergePointMa(d.ma, pt.ma);
+      if (pt.times && (!d.times || pt.times.length > d.times.length)) d.times = pt.times;
+      d.loading = false; d.error = null; d.pointLoaded = true;
+      renderDetail(false);
     }).catch(function (err) {
-      console.error('point fetch failed', err);
-      if (!state.detail || state.detail.lat !== lat || state.detail.lon !== lon) return;
-      setDetail(Object.assign({}, base, { loading: false, error: '이 위치의 예보를 불러오지 못했습니다. 잠시 후 다시 눌러 주세요.' }));
+      if (seq !== pointSeq) return;
+      if (ctl.signal.aborted) return; // superseded — silent
+      console.warn('point fetch failed (keeping grid-interpolated forecast)', err);
+      var d = state.detail;
+      if (!d || d.placeId || Math.abs(d.lat - lat) > 1e-9 || Math.abs(d.lon - lon) > 1e-9) return;
+      d.loading = false;
+      if (d.fc) { d.error = null; d.pointFailed = true; renderDetail(false); }
+      else { d.error = '이 위치의 예보를 불러오지 못했습니다. 잠시 후 다시 눌러 주세요.'; renderDetail(true); }
     });
   }
 
@@ -1981,30 +2378,23 @@
     }
     return { wh: al(h.wave_height), wdir: al(h.wave_direction), wp: al(h.wave_period), sh: al(h.swell_wave_height), sdir: al(h.swell_wave_direction), sp: al(h.swell_wave_period), sst: al(h.sea_surface_temperature) };
   }
-  function fetchPoint(lat, lon) {
+  /* Single-point forecast + marine only (no ensemble here), allSettled so marine 429 cannot kill forecast. */
+  function fetchPoint(lat, lon, signal) {
     var latS = lat.toFixed(4), lonS = lon.toFixed(4);
     var fUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + FC_HOURLY + '&forecast_days=14&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
     var mUrl = 'https://marine-api.open-meteo.com/v1/marine?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + MA_HOURLY + '&forecast_days=10&timezone=Asia%2FSeoul';
-    var fReq = fetchJson(fUrl, 25000);
-    var mReq = fetchJson(mUrl, 25000).catch(function (e) { console.warn('point marine failed', e); return null; });
-    var eReq = fetchJson(ensemblePointUrl(lat, lon), 45000).catch(function (e) { console.warn('point ensemble failed', e); return null; });
-    return Promise.all([fReq, mReq, eReq]).then(function (res) {
-      var f = res[0], m = res[1], e = res[2];
-      if (!f || !f.hourly || !f.hourly.time) throw new Error('잘못된 응답');
-      var target = data && data.times ? data.times.slice() : f.hourly.time.slice();
-      if (e && e.hourly && e.hourly.time && e.hourly.time.length > target.length) {
-        for (var x = target.length; x < e.hourly.time.length; x++) target.push(e.hourly.time[x]);
+    var fReq = fetchJson(fUrl, 25000, signal);
+    var mReq = fetchJson(mUrl, 25000, signal);
+    return allSettled([fReq, mReq]).then(function (res) {
+      var f = res[0].ok ? res[0].value : null;
+      var m = res[1].ok ? res[1].value : null;
+      if (!res[1].ok) console.warn('point marine failed (grid-interpolated waves kept)', res[1].reason);
+      if (!f || !f.hourly || !f.hourly.time) {
+        if (!res[0].ok) throw res[0].reason || new Error('point forecast failed');
+        throw new Error('잘못된 응답');
       }
+      var target = (data && data.times) ? data.times.slice() : f.hourly.time.slice();
       var fc = alignFcTo(f.hourly, target);
-      if (e && e.hourly && e.hourly.time) {
-        var ef = alignEnsembleTo(e.hourly, target);
-        for (var i = 0; i < target.length; i++) {
-          if (!(fc.ws[i] === fc.ws[i]) && ef.ws[i] === ef.ws[i]) fc.ws[i] = ef.ws[i];
-          if (!(fc.wd[i] === fc.wd[i]) && ef.wd[i] === ef.wd[i]) fc.wd[i] = ef.wd[i];
-          if (!(fc.t2[i] === fc.t2[i]) && ef.t2[i] === ef.t2[i]) fc.t2[i] = ef.t2[i];
-          if (!(fc.pr[i] === fc.pr[i]) && ef.pr[i] === ef.pr[i]) fc.pr[i] = ef.pr[i];
-        }
-      }
       var ma = null;
       if (m && m.hourly && m.hourly.time && data && data.ma) ma = alignMaTo(m.hourly, data.ma.times);
       return { fc: fc, ma: ma, times: target };
@@ -2038,6 +2428,8 @@
       shList.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
       return;
     }
+
+    if (!d.placeId) maybeFetchPointEnsemble(d); /* lazy: only when days 15~30 are actually viewed */
 
     var times = detailTimes(d);
     var hour = state.hour;
