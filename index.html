@@ -50,6 +50,7 @@
 </div>
 
 <div id="dock">
+  <div id="longBadge" class="long-badge" hidden>중장기 앙상블 · 추세 참고</div>
   <div class="dock-top">
     <button id="playBtn" class="play" aria-label="시간별 재생">▶</button>
     <div class="time-box">
@@ -83,7 +84,7 @@
   <div id="shNow" class="now-grid"></div>
   <div class="sheet-tabs">
     <button class="stab active" data-tab="hourly">시간별 (24시간)</button>
-    <button class="stab" data-tab="daily">일별 (14일)</button>
+    <button class="stab" data-tab="daily" id="tabDaily">일별 (30일)</button>
     <span id="shHint" class="sh-hint"></span>
   </div>
   <div id="shList" class="sh-list"></div>

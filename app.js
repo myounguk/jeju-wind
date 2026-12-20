@@ -29,11 +29,17 @@
     80: ['🌦️', '소나기'], 81: ['🌧️', '소나기'], 82: ['⛈️', '강한 소나기'], 85: ['🌨️', '소나기 눈'], 86: ['🌨️', '소나기 눈'],
     95: ['⛈️', '뇌우'], 96: ['⛈️', '뇌우·우박'], 99: ['⛈️', '뇌우·우박']
   };
+  var WMO_UNKNOWN = ['🛰️', '장기 추세'];
+  function wmoInfo(code) {
+    if (code === 255 || code == null) return WMO_UNKNOWN;
+    return WMO[code] || WMO_UNKNOWN;
+  }
 
   /* Palettes: stops are [fraction 0..1+, [r,g,b,a]] mapped against the variable domain */
   var PALETTES = {
-    wind: [[0, [45, 65, 150, 0.06]], [0.067, [55, 95, 205, 0.28]], [0.167, [0, 160, 230, 0.40]], [0.267, [0, 200, 150, 0.46]], [0.40, [150, 225, 60, 0.50]], [0.533, [255, 210, 0, 0.54]], [0.667, [255, 140, 0, 0.58]], [0.867, [255, 50, 30, 0.63]], [1.1, [225, 0, 120, 0.68]]],
-    gust: [[0, [45, 65, 150, 0.05]], [0.2, [0, 150, 220, 0.30]], [0.35, [0, 200, 140, 0.42]], [0.5, [255, 210, 0, 0.50]], [0.7, [255, 120, 0, 0.56]], [0.9, [240, 30, 60, 0.62]], [1.12, [200, 0, 150, 0.68]]],
+    /* Windy-style wind ramp by knots: 0-5 deep blue, 5-10 cyan/teal, 10-15 green, 15-20 yellow, 20-30+ orange/red/magenta */
+    wind: [[0, [42, 38, 118, 0.34]], [0.086, [26, 82, 196, 0.44]], [0.171, [0, 162, 236, 0.50]], [0.257, [0, 206, 190, 0.54]], [0.343, [86, 218, 82, 0.58]], [0.429, [206, 230, 44, 0.62]], [0.514, [255, 200, 0, 0.66]], [0.600, [255, 130, 0, 0.70]], [0.686, [255, 50, 10, 0.74]], [0.857, [230, 0, 82, 0.78]], [1.03, [168, 0, 202, 0.82]]],
+    gust: [[0, [42, 38, 118, 0.32]], [0.129, [26, 82, 196, 0.42]], [0.257, [0, 162, 236, 0.48]], [0.386, [0, 206, 190, 0.52]], [0.514, [86, 218, 82, 0.56]], [0.643, [206, 230, 44, 0.60]], [0.772, [255, 195, 0, 0.64]], [0.90, [255, 120, 0, 0.68]], [1.025, [255, 40, 10, 0.74]], [1.15, [230, 0, 82, 0.78]]],
     wave: [[0, [30, 50, 110, 0.08]], [0.06, [30, 80, 190, 0.28]], [0.16, [0, 150, 230, 0.40]], [0.30, [0, 205, 170, 0.46]], [0.50, [240, 215, 50, 0.52]], [0.70, [255, 130, 0, 0.58]], [1.0, [230, 30, 80, 0.66]]],
     period: [[0, [40, 60, 140, 0.12]], [0.25, [0, 150, 220, 0.38]], [0.50, [0, 205, 150, 0.46]], [0.75, [250, 215, 40, 0.52]], [1.0, [255, 90, 40, 0.60]]],
     temp: [[0, [70, 0, 160, 0.42]], [0.135, [45, 90, 220, 0.42]], [0.27, [0, 175, 235, 0.42]], [0.405, [0, 205, 150, 0.42]], [0.54, [150, 225, 60, 0.42]], [0.676, [255, 215, 0, 0.45]], [0.81, [255, 140, 0, 0.50]], [0.946, [240, 50, 30, 0.54]], [1.0, [150, 0, 60, 0.58]]],
@@ -64,7 +70,7 @@
   function $(id) { return document.getElementById(id); }
   var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shHint, shClose;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
-  var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl;
+  var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl, longBadge;
 
   var data = null;
   var map = null;
@@ -115,7 +121,7 @@
   /* Formatting */
   function windParts(ms) {
     var kt = state.units === 'kt';
-    if (ms == null || isNaN(ms)) return { n: '–', u: kt ? 'kt' : 'm/s' };
+    if (ms == null || isNaN(ms)) return { n: '–', u: '' };
     if (kt) {
       var k = ms * KT;
       return { n: k >= 10 ? k.toFixed(0) : k.toFixed(1), u: 'kt' };
@@ -168,7 +174,7 @@
     var lut = new Uint8ClampedArray(256 * 4);
     for (var i = 0; i < 256; i++) {
       var c = paletteAt(stops, i / 255);
-      lut[i * 4] = c[0]; lut[i * 4 + 1] = c[1]; lut[i * 4 + 2] = c[2]; lut[i * 4 + 3] = c[3] * 0.82 * 255;
+      lut[i * 4] = c[0]; lut[i * 4 + 1] = c[1]; lut[i * 4 + 2] = c[2]; lut[i * 4 + 3] = c[3] * 0.92 * 255;
     }
     lutCache[varKey] = lut;
     return lut;
@@ -183,12 +189,13 @@
     }
     return 'linear-gradient(90deg,' + parts.join(',') + ')';
   }
-  /* particle colours (wind speed, no alpha stop) */
+  /* particle colours: Windy-style glowing white streamlines, brighter when faster */
   var P_COLOR_LUT = (function () {
-    var arr = [], stops = PALETTES.wind;
+    var arr = [];
     for (var i = 0; i < 64; i++) {
-      var c = paletteAt(stops, i / 63);
-      arr.push('rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',0.92)');
+      var f = i / 63;
+      var a = 0.30 + f * 0.52;
+      arr.push('rgba(238,247,255,' + a.toFixed(2) + ')');
     }
     return arr;
   })();
@@ -213,22 +220,37 @@
     map.attributionControl.setPrefix(false);
     L.control.zoom({ position: 'topright' }).addTo(map);
 
-    /* Esri Dark Gray Canvas (free, no key) — base + labels */
+    /* Label-free dark basemap. (CartoDB dark_nolabels now returns "API KEY REQUIRED" watermark tiles without a key,
+       so we keep Esri Dark Gray Base without its reference layer and draw our own crisp Korean labels.) */
     var esriAttr = 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · Data <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>';
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
       minZoom: 8, maxZoom: 18, attribution: esriAttr
     }).addTo(map);
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-      minZoom: 8, maxZoom: 18
-    }).addTo(map);
 
-    /* Coastline (always drawn — clean fallback even if tiles are slow/offline) */
-    var coastStyle = { color: 'rgba(175,235,255,0.88)', weight: 1.6, opacity: 0.95, fillColor: '#5fb9ff', fillOpacity: 0.06, interactive: false };
+    /* Crisp Jeju coastline: soft outer glow + bright shoreline stroke (works even if tiles are slow/offline) */
+    var glowStyle = { color: '#4fc3ff', weight: 6, opacity: 0.15, fill: false, interactive: false };
+    var coastStyle = { color: 'rgba(175,232,255,0.95)', weight: 1.7, opacity: 0.95, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
+    var isletGlow = { color: '#4fc3ff', weight: 3.5, opacity: 0.13, fill: false, interactive: false };
+    var isletStyle = { color: 'rgba(175,232,255,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
     if (window.JEJU_GEO.island && window.JEJU_GEO.island[0]) {
+      coastOutline = L.polygon(window.JEJU_GEO.island[0], glowStyle).addTo(map);
       coastOutline = L.polygon(window.JEJU_GEO.island[0], coastStyle).addTo(map);
     }
     (window.JEJU_GEO.islets || []).forEach(function (ring) {
-      L.polygon(ring, { color: 'rgba(150,225,255,0.7)', weight: 0.9, opacity: 0.85, fillColor: '#5fb9ff', fillOpacity: 0.055, interactive: false }).addTo(map);
+      L.polygon(ring, isletGlow).addTo(map);
+      L.polygon(ring, isletStyle).addTo(map);
+    });
+
+    /* Subtle Korean geographic labels (basemap tiles carry no labels of their own) */
+    var geoLabels = [
+      { lat: 33.3617, lon: 126.5292, html: '▲ 한라산 1,947m', cls: 'geo-label' },
+      { lat: 33.040, lon: 126.58, html: '제주 남부 해역', cls: 'geo-label sea' }
+    ];
+    geoLabels.forEach(function (g) {
+      L.marker([g.lat, g.lon], {
+        icon: L.divIcon({ className: 'geo-wrap', html: '<div class="' + g.cls + '">' + g.html + '</div>', iconSize: [0, 0], iconAnchor: [0, 0] }),
+        interactive: false, keyboard: false, zIndexOffset: -1000
+      }).addTo(map);
     });
 
     /* dedicated panes for our canvases (under markers, above tiles) */
@@ -293,6 +315,16 @@
     var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
     var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
     return 'https://marine-api.open-meteo.com/v1/marine?latitude=' + la + '&longitude=' + lo + '&hourly=' + MA_HOURLY + '&forecast_days=10&timezone=Asia%2FSeoul';
+  }
+  /* 15–30일 구간: GFS 앙상블(control: suffix 없는 기본 필드) 720시간 스티치 */
+  function ensembleUrl(coords) {
+    var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
+    var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
+    var el = coords.map(function () { return '10'; }).join(',');
+    return 'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=' + la + '&longitude=' + lo + '&hourly=wind_speed_10m,wind_direction_10m,temperature_2m,precipitation&forecast_days=30&models=gfs_seamless&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=' + el;
+  }
+  function ensemblePointUrl(lat, lon) {
+    return 'https://ensemble-api.open-meteo.com/v1/ensemble?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) + '&hourly=wind_speed_10m,wind_direction_10m,temperature_2m,precipitation&forecast_days=30&models=gfs_seamless&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
   }
   function fetchJson(url, timeoutMs) {
     var ctl = new AbortController();
@@ -383,8 +415,9 @@
       }
       fieldCache.clear(); uvCache.clear(); pointCache.clear();
 
-      data = { times: times, fc: fcPoints, ma: ma, maMap: ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null, maLast: null };
+      data = { times: times, fc: fcPoints, ma: ma, maMap: ma ? new Map(ma.times.map(function (t, i) { return [t, i]; })) : null, maLast: null, fcLast: null, ensStatus: 'pending', splitHour: times.length, _ensRetried: false };
       data.maLast = marineLastValid();
+      data.fcLast = computeFcLast();
       data.nowIdx = findNowHour();
 
       if (refreshBtn) refreshBtn.classList.remove('spinning');
@@ -402,7 +435,8 @@
     hourSlider.value = String(state.hour);
     var pct0 = data.times.length > 1 ? (state.hour / (data.times.length - 1)) * 100 : 0;
     hourSlider.style.setProperty('--p', pct0.toFixed(2) + '%');
-    brandSub.textContent = '14일 ' + data.times.length + '시간' + (data.ma ? ' · 파도 ' + Math.round(data.ma.times.length / 24) + '일' : '') + ' · Open-Meteo';
+    updateBrand();
+    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(data.times.length / 24) + '일)';
 
     if (!isRefresh) {
       fitJeju();
@@ -420,11 +454,115 @@
     updateBadges();
     startParticlesLoop();
     showLoader(false);
+    loadEnsemble();
     if (!data.ma) toast('파도 예보를 불러오지 못해 바람·기온만 표시합니다', 3800);
     else if (data.maLast.wh >= 0 && data.maLast.wh < data.ma.times.length - 1) {
       var lastT = data.ma.times[data.maLast.wh];
       var days = Math.floor((data.maLast.wh + 1) / 24);
       if (days < 10) console.info('marine coverage ends', lastT);
+    }
+  }
+
+  function updateBrand() {
+    if (!data) return;
+    var parts = [Math.round(data.times.length / 24) + '일 ' + data.times.length + '시간'];
+    if (data.ma) parts.push('파도 ' + Math.round(data.ma.times.length / 24) + '일');
+    if (data.ensStatus === 'loading') parts.push('중장기 불러오는 중…');
+    else if (data.ensStatus === 'failed') parts.push('중장기 없음');
+    else if (data.ensStatus === 'ready') parts.push('15일~ 앙상블');
+    parts.push('Open-Meteo');
+    brandSub.textContent = parts.join(' · ');
+  }
+
+  function computeFcLast() {
+    var res = {}, keys = ['ws', 'wd', 'wg', 't2', 'pr', 'pp'], T = data.times.length;
+    for (var ki = 0; ki < keys.length; ki++) {
+      var k = keys[ki], last = -1;
+      for (var h = T - 1; h >= 0; h--) {
+        var valid = 0;
+        for (var i = 0; i < GRID_N; i++) { var v = data.fc[i][k][h]; if (v === v) valid++; }
+        if (valid >= Math.max(3, GRID_N * 0.15)) { last = h; break; }
+      }
+      res[k] = last;
+    }
+    return res;
+  }
+
+  /* 15–30일 장기 앙상블은 화면이 뜬 뒤 백그라운드로 불러와 이어 붙인다 */
+  function loadEnsemble() {
+    if (!data) return Promise.resolve();
+    data.ensStatus = 'loading';
+    updateBrand();
+    var coords = buildCoords();
+    var curData = data;
+    return fetchJson(ensembleUrl(coords), 90000).then(function (raw) {
+      if (data !== curData) return;
+      var list = Array.isArray(raw) ? raw : [raw];
+      if (list.length !== coords.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + coords.length + ')');
+      mergeEnsemble(list);
+    }).catch(function (err) {
+      if (data !== curData) return;
+      console.warn('ensemble fetch failed', err);
+      data.ensStatus = 'failed';
+      updateBrand();
+      toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3800);
+      if (!data._ensRetried) {
+        data._ensRetried = true;
+        setTimeout(function () { if (data === curData) loadEnsemble(); }, 20000);
+      }
+    });
+  }
+
+  function mergeEnsemble(list) {
+    var baseH = data.times.length; // 지금은 14일 = 336시간
+    var ensTimes = list[0].hourly.time;
+    var idxMap = new Map();
+    for (var j = 0; j < ensTimes.length; j++) idxMap.set(ensTimes[j], j);
+    var newTimes = data.times.slice();
+    for (var h = baseH; h < ensTimes.length; h++) newTimes.push(ensTimes[h]);
+    var N = newTimes.length;
+    if (N <= baseH) throw new Error('앙상블 시간 범위가 비어 있습니다');
+    var mapIdx = new Int32Array(N); mapIdx.fill(-1);
+    for (var h2 = baseH; h2 < N; h2++) { var ej = idxMap.get(newTimes[h2]); if (ej !== undefined) mapIdx[h2] = ej; }
+
+    for (var i = 0; i < ALL_N; i++) {
+      var p = data.fc[i];
+      var eh = list[i].hourly;
+      var nws = new Float32Array(N), nwd = new Float32Array(N), nwg = new Float32Array(N), nt2 = new Float32Array(N), npr = new Float32Array(N), npp = new Float32Array(N);
+      nwg.fill(NaN); npp.fill(NaN);
+      var nwc = new Uint8Array(N); nwc.fill(255);
+      nws.set(p.ws); nwd.set(p.wd); nwg.set(p.wg); nt2.set(p.t2); npr.set(p.pr); npp.set(p.pp); nwc.set(p.wc);
+      var ews = eh.wind_speed_10m, ewd = eh.wind_direction_10m, et2 = eh.temperature_2m, epr = eh.precipitation;
+      for (var h3 = baseH; h3 < N; h3++) {
+        var m = mapIdx[h3]; if (m < 0) continue;
+        if (ews && ews[m] != null) nws[h3] = +ews[m];
+        if (ewd && ewd[m] != null) nwd[h3] = +ewd[m];
+        if (et2 && et2[m] != null) nt2[h3] = +et2[m];
+        if (epr && epr[m] != null) npr[h3] = +epr[m];
+      }
+      data.fc[i] = { ws: nws, wd: nwd, wg: nwg, t2: nt2, pr: npr, pp: npp, wc: nwc };
+    }
+    data.times = newTimes;
+    data.splitHour = baseH;
+    data.ensStatus = 'ready';
+    data.fcLast = computeFcLast();
+    fieldCache.clear(); uvCache.clear(); pointCache.clear();
+
+    hourSlider.max = String(N - 1);
+    dayGroups = dayGroupsOf();
+    buildDayPills();
+    var tabD = $('tabDaily'); if (tabD) tabD.textContent = '일별 (' + Math.round(N / 24) + '일)';
+    updateBrand();
+    updateTimeUI();
+    updateLegend();
+    scheduleHeat();
+    updateBadges();
+    if (state.detail) {
+      if (state.detail.spotIdx < 0 && !state.detail.loading && !state.detail.error) {
+        openCoordDetail(state.detail.lat, state.detail.lon);
+      } else {
+        renderDetail();
+      }
     }
   }
 
@@ -645,7 +783,7 @@
   var pW = 0, pH = 0, lastFrameTs = 0, rafStarted = false;
 
   function adjustParticleCount() {
-    var target = Math.max(150, Math.min(950, Math.round(pW * pH / 1350)));
+    var target = Math.max(320, Math.min(2000, Math.round(pW * pH / 600)));
     while (particles.length < target) particles.push(spawnParticle(true));
     if (particles.length > target) particles.length = target;
   }
@@ -653,7 +791,7 @@
     var pad = 26;
     var x = Math.random() * (pW + pad * 2) - pad, y = Math.random() * (pH + pad * 2) - pad;
     var ll = map.containerPointToLatLng([x, y]);
-    return { lat: ll.lat, lng: ll.lng, px: x, py: y, life: anywhere ? 0.4 + Math.random() * 2.6 : 1.0 + Math.random() * 2.2 };
+    return { lat: ll.lat, lng: ll.lng, px: x, py: y, life: anywhere ? 0.5 + Math.random() * 2.9 : 1.1 + Math.random() * 2.3 };
   }
   function sampleUV(lat, lon, uv) {
     var fy = (lat - GRID_LATS[0]) / (GRID_LATS[1] - GRID_LATS[0]);
@@ -686,15 +824,16 @@
     var ctx = particleCtx;
     /* fade previous trails */
     ctx.globalCompositeOperation = 'destination-out';
-    var fade = 1 - Math.pow(0.90, dt * 60);
+    var fade = 1 - Math.pow(0.925, dt * 60);
     ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
     ctx.fillRect(0, 0, pW, pH);
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
     var uv = getUV(state.hour);
     var zoom = map.getZoom();
-    var SPEED = 520 * Math.pow(2, 10 - zoom); // stylised m per (m/s) per second, constant on screen
+    var SPEED = 560 * Math.pow(2, 10 - zoom); // stylised m per (m/s) per second, constant on screen
     var M_DEG_LAT = 110540, rad = Math.PI / 180;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
@@ -711,14 +850,15 @@
         particles[i] = spawnParticle(false);
         continue;
       }
-      ctx.strokeStyle = P_COLOR_LUT[clamp(Math.round(sp / 33 * 63), 0, 63)];
-      ctx.lineWidth = sp > 13 ? 1.9 : sp > 7 ? 1.5 : 1.2;
+      ctx.strokeStyle = P_COLOR_LUT[clamp(Math.round(sp / 30 * 63), 0, 63)];
+      ctx.lineWidth = sp > 14 ? 1.7 : sp > 7 ? 1.35 : 1.05;
       ctx.beginPath();
       ctx.moveTo(p.px, p.py);
       ctx.lineTo(nx, ny);
       ctx.stroke();
       p.px = nx; p.py = ny;
     }
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   /* =========================================================
@@ -869,7 +1009,8 @@
       if (gi === 0) label = '오늘';
       else if (gi === 1) label = '내일';
       else label = '<b>' + (+g.key.slice(8, 10)) + '일</b>(' + dayOfWeek(g.key) + ')';
-      html += '<button class="pill" data-gi="' + gi + '">' + label + '</button>';
+      var longCls = (data.splitHour && g.start >= data.splitHour) ? ' long' : '';
+      html += '<button class="pill' + longCls + '" data-gi="' + gi + '">' + label + '</button>';
     }
     dayPills.innerHTML = html;
     updateDayPillsActive(true);
@@ -914,8 +1055,14 @@
     var t = data.times[state.hour];
     timeMain.textContent = fmtFull(t);
     var diff = state.hour - data.nowIdx;
-    var sub = diff === 0 ? '지금 (현재 시간)' : diff > 0 ? '지금부터 ' + diff + '시간 후' : '지금부터 ' + (-diff) + '시간 전';
+    var sub;
+    if (diff === 0) sub = '지금 (현재 시간)';
+    else {
+      var ad = Math.abs(diff), amt = ad >= 24 ? Math.floor(ad / 24) + '일' + (ad % 24 ? ' ' + (ad % 24) + '시간' : '') : ad + '시간';
+      sub = '지금부터 ' + amt + (diff > 0 ? ' 후' : ' 전');
+    }
     timeSub.textContent = sub + ' · Open-Meteo';
+    if (longBadge) longBadge.hidden = !(data.splitHour && state.hour >= data.splitHour);
     updateDockNow();
   }
 
@@ -973,6 +1120,9 @@
         if (mh < 0 || lastIdx < 0 || mh > lastIdx) note = '이 시간 파도 예보 없음 · ' + lastTxt + '까지';
         else note = '파도 예보 ~ ' + lastTxt + ' (10일)';
       }
+    } else {
+      var flast = data.fcLast ? data.fcLast[vdef.key] : -1;
+      if (flast >= 0 && state.hour > flast) note = vdef.label + ' 예보는 ' + fmtShort(data.times[flast]) + '까지';
     }
     legendNote.textContent = note;
   }
@@ -1105,18 +1255,34 @@
     var N = data.times.length;
     function al(arr) {
       var o = new Float32Array(N); o.fill(NaN);
+      if (!arr) return o;
       for (var t = 0; t < N; t++) {
         var j = idx.get(data.times[t]);
         if (j !== undefined && arr[j] != null) o[t] = +arr[j];
       }
       return o;
     }
-    var wc = new Uint8Array(N);
+    var wc = new Uint8Array(N); wc.fill(255);
     for (var t2 = 0; t2 < N; t2++) {
       var j2 = idx.get(data.times[t2]);
       if (j2 !== undefined && h.weather_code && h.weather_code[j2] != null) wc[t2] = h.weather_code[j2];
     }
     return { ws: al(h.wind_speed_10m), wd: al(h.wind_direction_10m), wg: al(h.wind_gusts_10m), t2: al(h.temperature_2m), pr: al(h.precipitation), pp: al(h.precipitation_probability), wc: wc };
+  }
+  function alignEnsembleFc(h) {
+    var idx = new Map();
+    for (var i = 0; i < h.time.length; i++) idx.set(h.time[i], i);
+    var N = data.times.length;
+    function al(arr) {
+      var o = new Float32Array(N); o.fill(NaN);
+      if (!arr) return o;
+      for (var t = 0; t < N; t++) {
+        var j = idx.get(data.times[t]);
+        if (j !== undefined && arr[j] != null) o[t] = +arr[j];
+      }
+      return o;
+    }
+    return { ws: al(h.wind_speed_10m), wd: al(h.wind_direction_10m), t2: al(h.temperature_2m), pr: al(h.precipitation) };
   }
   function alignMa(h) {
     if (!data.ma) return null;
@@ -1125,6 +1291,7 @@
     for (var i = 0; i < h.time.length; i++) idx.set(h.time[i], i);
     function al(arr) {
       var o = new Float32Array(N); o.fill(NaN);
+      if (!arr) return o;
       for (var t = 0; t < N; t++) {
         var j = idx.get(times[t]);
         if (j !== undefined && arr[j] != null) o[t] = +arr[j];
@@ -1139,10 +1306,21 @@
     var mUrl = 'https://marine-api.open-meteo.com/v1/marine?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + MA_HOURLY + '&forecast_days=10&timezone=Asia%2FSeoul';
     var fReq = fetchJson(fUrl, 25000);
     var mReq = fetchJson(mUrl, 25000).catch(function (e) { console.warn('point marine failed', e); return null; });
-    return Promise.all([fReq, mReq]).then(function (res) {
-      var f = res[0], m = res[1];
+    var eReq = fetchJson(ensemblePointUrl(lat, lon), 45000).catch(function (e) { console.warn('point ensemble failed', e); return null; });
+    return Promise.all([fReq, mReq, eReq]).then(function (res) {
+      var f = res[0], m = res[1], e = res[2];
       if (!f || !f.hourly || !f.hourly.time) throw new Error('잘못된 응답');
-      return { fc: alignFc(f.hourly), ma: (m && m.hourly && m.hourly.time) ? alignMa(m.hourly) : null };
+      var fc = alignFc(f.hourly);
+      if (e && e.hourly && e.hourly.time) {
+        var ef = alignEnsembleFc(e.hourly);
+        for (var i = 0; i < fc.ws.length; i++) {
+          if (!(fc.ws[i] === fc.ws[i]) && ef.ws[i] === ef.ws[i]) fc.ws[i] = ef.ws[i];
+          if (!(fc.wd[i] === fc.wd[i]) && ef.wd[i] === ef.wd[i]) fc.wd[i] = ef.wd[i];
+          if (!(fc.t2[i] === fc.t2[i]) && ef.t2[i] === ef.t2[i]) fc.t2[i] = ef.t2[i];
+          if (!(fc.pr[i] === fc.pr[i]) && ef.pr[i] === ef.pr[i]) fc.pr[i] = ef.pr[i];
+        }
+      }
+      return { fc: fc, ma: (m && m.hourly && m.hourly.time) ? alignMa(m.hourly) : null };
     });
   }
 
@@ -1150,6 +1328,9 @@
     var arrow = (arrowDeg != null && isFinite(arrowDeg)) ? arrowHTML(arrowDeg) : '';
     return '<div class="ncard"><div class="nl">' + label + '</div><div class="nv">' + numNode + (unit ? '<span class="u">' + unit + '</span>' : '') + arrow + '</div><div class="ns">' + sub + '</div></div>';
   }
+
+  function detailFc(d) { return (d.spotIdx >= 0) ? data.fc[d.spotIdx + GRID_N] : d.fc; }
+  function detailMa(d) { return (d.spotIdx >= 0) ? (data.ma ? data.ma.points[d.spotIdx + GRID_N] : null) : d.ma; }
 
   function renderDetail(fresh) {
     var d = state.detail;
@@ -1178,20 +1359,23 @@
 
     var hour = state.hour;
     var mi = marineHourIndex();
-    var ma = (d.ma && mi >= 0) ? d.ma : null;
-    var fc = d.fc;
+    var maAll = detailMa(d);
+    var ma = (maAll && mi >= 0) ? maAll : null;
+    var fc = detailFc(d);
     var ws = fc.ws[hour], wg = fc.wg[hour], wd = fc.wd[hour], t2 = fc.t2[hour], pp = fc.pp[hour], pr = fc.pr[hour], wc = fc.wc[hour];
     var wh = ma ? ma.wh[mi] : NaN, wdir = ma ? ma.wdir[mi] : NaN, wp = ma ? ma.wp[mi] : NaN;
     var sh = ma ? ma.sh[mi] : NaN, sdir = ma ? ma.sdir[mi] : NaN, sp = ma ? ma.sp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
 
     var w = windParts(ws), g = windParts(wg);
-    var wmo = WMO[wc] || ['🌡️', ''];
-    var waveSub = (d.ma && mi < 0) ? '이 시간 파도 예보 없음' : (d.ma ? dirName(wdir) + '에서' : '파도 자료 없음');
+    var wmo = wmoInfo(wc);
+    var noMa = (maAll && mi < 0) ? '이 시간 파도 예보 없음' : '파도 자료 없음';
+    var waveSub = ma ? dirName(wdir) + '에서' : noMa;
+    var swellSub = ma ? dirName(sdir) + '에서 · ' + fmtOpt(sp, 0, 's') : noMa;
     shNow.innerHTML =
       ncard('💨 바람', w.n, w.u, dirName(wd) + '풍', wd) +
       ncard('🌪️ 돌풍', g.n, g.u, '최대 순간풍속', null) +
       ncard('🌊 파고', fmtOpt(wh, 1, 'm'), '', waveSub, wdir) +
-      ncard('🌊 너울', fmtOpt(sh, 1, 'm'), '', dirName(sdir) + '에서 · ' + fmtOpt(sp, 0, 's'), sdir) +
+      ncard('🌊 너울', fmtOpt(sh, 1, 'm'), '', swellSub, sdir) +
       ncard('⏱️ 파주기', fmtOpt(wp, 1, 's'), '', '파도 주기', null) +
       ncard('🌡️ 수온', fmtOpt(sst, 1, '°C'), '', '해수면 온도', null) +
       ncard('🌡️ 기온', fmtOpt(t2, 1, '°C'), '', wmo[0] + ' ' + wmo[1], null) +
@@ -1199,85 +1383,84 @@
 
     var scrollTop = shList.scrollTop;
     if (state.sheetTab === 'hourly') {
-      shHint.textContent = '선택 시간부터 24시간';
+      var longNow = data.splitHour && hour >= data.splitHour;
+      shHint.textContent = longNow ? '중장기 앙상블 · 추세 참고' : '선택 시간부터 24시간';
       var rows = '';
       var end = Math.min(data.times.length - 1, hour + 23);
-      for (var i = hour; i <= end; i++) {
-        rows += hourlyRowHTML(d, i, i === hour);
-      }
+      for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour);
       shList.innerHTML = rows;
     } else {
-      shHint.textContent = '14일 · 일별 최대값';
-      shList.innerHTML = dailyHTML(d);
+      shHint.textContent = Math.round(data.times.length / 24) + '일 · 일별 최대값';
+      shList.innerHTML = dailyHTML(fc, maAll);
     }
     if (fresh) shList.scrollTop = 0; else shList.scrollTop = scrollTop;
   }
 
-  function hourlyRowHTML(d, idx, isNow) {
+  function hourlyRowHTML(fc, maAll, idx, isNow) {
     var t = data.times[idx];
-    var fc = d.fc;
     var mi = marineHourIndex(idx);
-    var ma = (d.ma && mi >= 0) ? d.ma : null;
+    var ma = (maAll && mi >= 0) ? maAll : null;
     var w = windParts(fc.ws[idx]), g = windParts(fc.wg[idx]);
     var arrow = arrowHTML(fc.wd[idx]);
     var wh = ma ? ma.wh[mi] : NaN, sh = ma ? ma.sh[mi] : NaN, wp = ma ? ma.wp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
     var prob = fc.pp[idx], precip = fc.pr[idx], temp = fc.t2[idx];
+    var drop = (prob === prob) ? '💧' + fmtOpt(prob, 0, '%') : '💧' + fmtOpt(precip, 1, 'mm');
+    var l2 = ma
+      ? '🌊 ' + fmtOpt(wh, 1, 'm') + ' · 너울 ' + fmtOpt(sh, 1, 'm') + ' · ' + fmtOpt(wp, 1, 's') + ' · 수온 ' + fmtOpt(sst, 1, '°') + ' · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop
+      : '🌊 – · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop;
     return '<div class="hr' + (isNow ? ' now' : '') + '">' +
       '<div class="hr-time"><b>' + fmtHM(t) + '</b><span>' + fmtMD(t) + ' (' + dayOfWeek(t) + ')</span></div>' +
       '<div class="hr-main">' +
       '<div class="l1">💨 <b>' + w.n + '</b><i>' + w.u + '</i> ' + arrow + ' <em>돌풍 ' + g.n + ' ' + g.u + '</em></div>' +
-      '<div class="l2">🌊 ' + fmtOpt(wh, 1, 'm') + ' · 너울 ' + fmtOpt(sh, 1, 'm') + ' · ' + fmtOpt(wp, 1, 's') + ' · 수온 ' + fmtOpt(sst, 1, '°') + ' · 🌡 ' + fmtOpt(temp, 1, '°') + ' · 💧' + fmtOpt(prob, 0, '%') + '</div>' +
+      '<div class="l2">' + l2 + '</div>' +
       '</div></div>';
   }
 
-  function dailyHTML(d) {
+  function dailyHTML(fc, maAll) {
     var groups = dayGroups.length ? dayGroups : dayGroupsOf();
-    var fc = d.fc, ma = d.ma;
     var out = '';
     for (var gi = 0; gi < groups.length; gi++) {
       var g = groups[gi];
-      var maxW = -Infinity, maxWdir = NaN, maxG = -Infinity, minT = Infinity, maxT = -Infinity, sumP = 0, maxP = 0;
+      var maxW = -Infinity, maxWdir = NaN, maxG = -Infinity, minT = Infinity, maxT = -Infinity, sumP = 0, sumPValid = false, maxP = -Infinity, ppValid = false;
       var wcCount = {};
       for (var i = g.start; i <= g.end; i++) {
         var wv = fc.ws[i]; if (wv === wv && wv > maxW) { maxW = wv; maxWdir = fc.wd[i]; }
         var gv = fc.wg[i]; if (gv === gv && gv > maxG) maxG = gv;
         var tv = fc.t2[i]; if (tv === tv) { if (tv < minT) minT = tv; if (tv > maxT) maxT = tv; }
-        var pv = fc.pr[i]; if (pv === pv) sumP += pv;
-        var ppv = fc.pp[i]; if (ppv === ppv && ppv > maxP) maxP = ppv;
-        var c = fc.wc[i]; wcCount[c] = (wcCount[c] || 0) + 1;
+        var pv = fc.pr[i]; if (pv === pv) { sumP += pv; sumPValid = true; }
+        var ppv = fc.pp[i]; if (ppv === ppv) { ppValid = true; if (ppv > maxP) maxP = ppv; }
+        var c = fc.wc[i]; if (c !== 255) wcCount[c] = (wcCount[c] || 0) + 1;
       }
-      var wc = 0, best = 0;
+      var wc = -1, best = 0;
       for (var kk in wcCount) { if (wcCount[kk] > best) { best = wcCount[kk]; wc = +kk; } }
-      var wmo = WMO[wc] || ['🌡️', '—'];
+      var wmo = wc < 0 ? WMO_UNKNOWN : wmoInfo(wc);
       var maxWh = NaN, maxSh = NaN, maxSp = NaN, sumSst = 0, cntSst = 0, hasMa = false;
-      if (ma) {
+      if (maAll) {
         for (var j = g.start; j <= g.end; j++) {
           var mi = marineHourIndex(j);
           if (mi < 0) continue;
-          var a = ma.wh[mi]; if (a === a) { hasMa = true; if (!(a <= maxWh)) maxWh = a; }
-          var b = ma.sh[mi]; if (b === b && !(b <= maxSh)) maxSh = b;
-          var p2 = ma.wp[mi]; if (p2 === p2 && !(p2 <= maxSp)) maxSp = p2;
-          var st = ma.sst[mi]; if (st === st) { sumSst += st; cntSst++; }
+          var a = maAll.wh[mi]; if (a === a) { hasMa = true; if (!(a <= maxWh)) maxWh = a; }
+          var b = maAll.sh[mi]; if (b === b && !(b <= maxSh)) maxSh = b;
+          var p2 = maAll.wp[mi]; if (p2 === p2 && !(p2 <= maxSp)) maxSp = p2;
+          var st = maAll.sst[mi]; if (st === st) { sumSst += st; cntSst++; }
         }
       }
-      var wmax = windParts(maxW), gmax = windParts(maxG);
-      var badgeTag = gi === 0 ? '<span class="dr-today">오늘</span>' : gi === 1 ? '<span class="dr-today">내일</span>' : '';
+      var wmax = isFinite(maxW) ? windParts(maxW) : { n: '–', u: '' };
+      var gmax = isFinite(maxG) ? windParts(maxG) : { n: '–', u: '' };
+      var badgeTag = gi === 0 ? '<span class="dr-today">오늘</span>' : gi === 1 ? '<span class="dr-today">내일</span>' : ((data.splitHour && g.start >= data.splitHour) ? '<span class="dr-long">중장기 앙상블</span>' : '');
       out += '<div class="dr">' +
         '<div class="dr-head"><b>' + fmtMDD(g.key) + '</b><span class="wmo">' + wmo[0] + '</span><span class="dr-sum">' + wmo[1] + '</span>' + badgeTag + '</div>' +
         '<div class="dr-grid">' +
-        '<span>💨 최대 <b>' + wmax.n + ' ' + wmax.u + '</b> <span class="dim">' + dirName(maxWdir) + '풍</span></span>' +
-        '<span>돌풍 <b>' + gmax.n + ' ' + gmax.u + '</b></span>' +
+        '<span>💨 최대 <b>' + wmax.n + ' ' + wmax.u + '</b>' + (isFinite(maxWdir) ? ' <span class="dim">' + dirName(maxWdir) + '풍</span>' : '') + '</span>' +
+        '<span>돌풍 <b>' + (isFinite(maxG) ? gmax.n + ' ' + gmax.u : '–') + '</b></span>' +
         (hasMa ? '<span>🌊 파고 <b>' + maxWh.toFixed(1) + 'm</b></span><span>너울 <b>' + maxSh.toFixed(1) + 'm</b></span><span>주기 <b>' + maxSp.toFixed(0) + 's</b></span><span>수온 <b>' + (cntSst ? (sumSst / cntSst).toFixed(1) : '–') + '°</b></span>' : '') +
         '<span>🌡 <b>' + (isFinite(minT) ? minT.toFixed(0) + '~' + maxT.toFixed(0) + '°' : '–') + '</b></span>' +
-        '<span>💧 <b>' + Math.round(maxP) + '%</b> · ' + sumP.toFixed(1) + 'mm</span>' +
+        '<span>💧 <b>' + (ppValid ? Math.round(maxP) + '%' : '–') + '</b>' + (sumPValid ? ' · ' + sumP.toFixed(1) + 'mm' : '') + '</span>' +
         '</div></div>';
     }
     return out;
   }
 
-  /* =========================================================
-   *  Layout vars
-   * ========================================================= */
   function updateLayoutVars() {
     var root = document.documentElement;
     var dockH = dockEl.offsetHeight;
@@ -1365,7 +1548,7 @@
     hourSlider = $('hourSlider'); dayPills = $('dayPills'); playBtn = $('playBtn');
     legendTitle = $('legendTitle'); legendNote = $('legendNote'); legendBar = $('legendBar'); legendTicks = $('legendTicks');
     layerRow = $('layerRow'); subRow = $('subRow'); unitToggle = $('unitToggle');
-    refreshBtn = $('refreshBtn'); toastEl = $('toast'); brandSub = $('brandSub');
+    refreshBtn = $('refreshBtn'); toastEl = $('toast'); brandSub = $('brandSub'); longBadge = $('longBadge');
     dockEl = $('dock'); layerWrap = $('layerWrap'); topbarEl = $('topbar');
 
     initMap();
