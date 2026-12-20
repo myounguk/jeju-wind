@@ -133,6 +133,7 @@
   var drawer, drawerBackdrop, drawerClose, drawerRadar, dUnitSeg, altSeg, swParticles, swIsobars;
   var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
   var radarLayer = null;
+  var baseLayer = null, osmLayer = null, detailMode = false;
 
   var data = null;
   var map = null;
@@ -304,6 +305,18 @@
     }
     return arr;
   })();
+  /* Bright OSM detail map (zoom >= 12): deep indigo → violet → magenta particles, high contrast on light tiles. */
+  var P_DARK_LUT = (function () {
+    var arr = [];
+    for (var i = 0; i < 64; i++) {
+      var f = i / 63;
+      var r = Math.round(28 + f * 152);
+      var g = Math.round(22 + f * 8);
+      var b = Math.round(100 + f * 42);
+      arr.push('rgba(' + r + ',' + g + ',' + b + ',' + (0.62 + f * 0.28).toFixed(2) + ')');
+    }
+    return arr;
+  })();
 
   /* =========================================================
    *  Map
@@ -313,7 +326,7 @@
       center: [33.36, 126.53],
       zoom: 10,
       minZoom: 3,
-      maxZoom: 12,
+      maxZoom: 13,
       zoomSnap: 0.25,
       zoomDelta: 0.5,
       worldCopyJump: true,
@@ -326,15 +339,23 @@
 
     /* Label-free dark basemap (CartoDB dark_nolabels now needs an API key; Esri Dark Gray Base is key-free). */
     var esriAttr = 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · Weather <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · Radar <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>';
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+    baseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
       minZoom: 3, maxZoom: 18, attribution: esriAttr
     }).addTo(map);
 
     /* Panes (bottom → top) */
+    map.createPane('detailPane'); map.getPane('detailPane').style.zIndex = 210; map.getPane('detailPane').style.pointerEvents = 'none';
     map.createPane('radarPane'); map.getPane('radarPane').style.zIndex = 220; map.getPane('radarPane').style.pointerEvents = 'none';
     map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
     map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
     map.createPane('isobarPane'); map.getPane('isobarPane').style.zIndex = 320; map.getPane('isobarPane').style.pointerEvents = 'none';
+
+    /* Windy-style Outdoor detail map at zoom >= 12: free OpenStreetMap tiles (roads, terrain, Korean town labels).
+       Added to the map only while detailMode is on, so no OSM tile requests happen at wide zoom. */
+    osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      pane: 'detailPane', minZoom: 12, maxZoom: 19, maxNativeZoom: 19, opacity: 1, crossOrigin: false,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+    });
 
     heatCanvas = L.DomUtil.create('canvas', 'jw-canvas');
     particleCanvas = L.DomUtil.create('canvas', 'jw-canvas');
@@ -385,13 +406,13 @@
       if (!isMapMoving) { scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); }
     });
     map.on('moveend zoomend', function () {
+      setZoomFar();
       if (isMapMoving) {
         isMapMoving = false; /* zoomend fires before moveend: resume exactly once when motion ends */
         resumeCanvasLayers();
       }
       positionCanvases();
       scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout();
-      setZoomFar();
       if (data && state.mapReady) scheduleViewLoad(900);
     });
     map.on('click', function (e) { openCoordDetail(e.latlng.lat, e.latlng.lng, null); });
@@ -401,16 +422,41 @@
       get data() { return data; },
       get state() { return state; },
       get isMoving() { return isMapMoving; },
+      get detailMode() { return detailMode; },
+      get layers() { return { base: baseLayer, osm: osmLayer, radar: radarLayer }; },
       get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
       get viewCacheSize() { return viewCache.size; },
       get particleCount() { return particles.length; }
     };
   }
 
+  /* Zoom >= 12: bright OpenStreetMap detail layer on, Esri dark base faded out, heatmap softened.
+     Zoom < 12: Esri dark base + full heatmap + glowing white particles. */
+  function updateDetailMode(on) {
+    if (!map || detailMode === on) return;
+    detailMode = on;
+    var cont = map.getContainer();
+    cont.classList.toggle('detail-on', on);
+    if (on) {
+      if (baseLayer) baseLayer.setOpacity(0);
+      if (osmLayer && !map.hasLayer(osmLayer)) {
+        osmLayer.setOpacity(0);
+        osmLayer.addTo(map);
+        requestAnimationFrame(function () { if (detailMode && osmLayer) osmLayer.setOpacity(1); });
+      } else if (osmLayer) {
+        osmLayer.setOpacity(1);
+      }
+    } else {
+      if (baseLayer) baseLayer.setOpacity(1);
+      if (osmLayer && map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+    }
+  }
   function setZoomFar() {
     if (!map) return;
-    var far = map.getZoom() < 7.25;
+    var z = map.getZoom();
+    var far = z < 7.25;
     map.getContainer().classList.toggle('zoomfar', far);
+    updateDetailMode(z >= 12);
   }
 
   function positionCanvases() {
@@ -1333,7 +1379,7 @@
     }
     if (!levels.length) return;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(205,228,255,0.62)';
+    ctx.strokeStyle = detailMode ? 'rgba(20,40,92,0.60)' : 'rgba(205,228,255,0.62)';
     ctx.lineWidth = 1.25;
     for (var li = 0; li < levels.length; li++) {
       var sg = levels[li].segs;
@@ -1355,9 +1401,9 @@
       var lx = (sgs[best][0] + sgs[best][2]) / 2, ly = (sgs[best][1] + sgs[best][3]) / 2;
       var txt = String(Math.round(lvl));
       var tw = ctx.measureText(txt).width;
-      ctx.fillStyle = 'rgba(6,12,22,0.74)';
+      ctx.fillStyle = detailMode ? 'rgba(255,255,255,0.82)' : 'rgba(6,12,22,0.74)';
       roundRectPath(ctx, lx - tw / 2 - 4, ly - 7, tw + 8, 14, 4); ctx.fill();
-      ctx.fillStyle = 'rgba(226,240,255,0.94)';
+      ctx.fillStyle = detailMode ? 'rgba(14,28,64,0.95)' : 'rgba(226,240,255,0.94)';
       ctx.fillText(txt, lx, ly + 0.5);
     }
   }
@@ -1423,7 +1469,10 @@
     var fade = 1 - Math.pow(0.925, dt * 60);
     ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
     ctx.fillRect(0, 0, pW, pH);
-    ctx.globalCompositeOperation = 'lighter';
+    /* Bright OSM detail map (zoom >= 12): dark indigo/purple particles blended source-over.
+       Dark map (zoom < 12): glowing white particles blended with lighter. */
+    var bright = detailMode;
+    ctx.globalCompositeOperation = bright ? 'source-over' : 'lighter';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -1446,8 +1495,14 @@
         particles[i] = spawnParticle(false);
         continue;
       }
-      ctx.strokeStyle = P_COLOR_LUT[clamp(Math.round(sp / 30 * 63), 0, 63)];
-      ctx.lineWidth = sp > 14 ? 1.7 : sp > 7 ? 1.35 : 1.05;
+      var ci = clamp(Math.round(sp / 30 * 63), 0, 63);
+      if (bright) {
+        ctx.strokeStyle = P_DARK_LUT[ci];
+        ctx.lineWidth = sp > 14 ? 2.2 : sp > 7 ? 1.85 : 1.5;
+      } else {
+        ctx.strokeStyle = P_COLOR_LUT[ci];
+        ctx.lineWidth = sp > 14 ? 1.7 : sp > 7 ? 1.35 : 1.05;
+      }
       ctx.beginPath();
       ctx.moveTo(p.px, p.py);
       ctx.lineTo(nx, ny);

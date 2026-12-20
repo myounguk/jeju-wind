@@ -73,6 +73,12 @@ button:active { transform: scale(0.97); }
 .leaflet-tile-pane { filter: brightness(0.8) contrast(1.08) saturate(0.85); opacity: 0.9; }
 .leaflet-radar-pane img { filter: saturate(1.15) brightness(1.05); }
 .leaflet-container.zoomfar .geo-wrap { display: none; }
+/* Zoom >= 12 detail mode: bright OpenStreetMap layer fades in, dark base fades out, heatmap softens so roads/labels stay crisp */
+.leaflet-tile-pane .leaflet-layer,
+.leaflet-detail-pane .leaflet-layer { transition: opacity 0.25s ease; }
+.leaflet-heat-pane { transition: opacity 0.25s ease; }
+.leaflet-container.detail-on .leaflet-heat-pane { opacity: 0.26; }
+.leaflet-detail-pane img { image-rendering: auto; }
 
 /* ---------- Top bar ---------- */
 #topbar {
