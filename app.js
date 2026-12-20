@@ -454,7 +454,7 @@
     updateBadges();
     startParticlesLoop();
     showLoader(false);
-    loadEnsemble();
+    setTimeout(function () { loadEnsemble(!!isRefresh); }, 300);
     if (!data.ma) toast('파도 예보를 불러오지 못해 바람·기온만 표시합니다', 3800);
     else if (data.maLast.wh >= 0 && data.maLast.wh < data.ma.times.length - 1) {
       var lastT = data.ma.times[data.maLast.wh];
@@ -488,34 +488,107 @@
     return res;
   }
 
-  /* 15–30일 장기 앙상블은 화면이 뜬 뒤 백그라운드로 불러와 이어 붙인다 */
-  function loadEnsemble() {
+  /* 15–30일 장기 앙상블은 화면이 뜬 뒤 백그라운드로 불러와 이어 붙인다.
+     Open-Meteo 무료 한도를 아끼기 위해 같은 날 시작하는 30일 앙상블은 IndexedDB 에 3시간 캐시한다. */
+  function ensCacheKey() { return 'ens720:' + (data && data.times ? data.times[0] : ''); }
+
+  function idbOpen() {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error('no indexedDB')); return; }
+      var rq = indexedDB.open('jeju-wind', 1);
+      rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains('ens')) rq.result.createObjectStore('ens'); };
+      rq.onsuccess = function () { resolve(rq.result); };
+      rq.onerror = function () { reject(rq.error || new Error('idb error')); };
+    });
+  }
+  function idbGet(key) {
+    return idbOpen().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction('ens', 'readonly');
+        var rq = tx.objectStore('ens').get(key);
+        rq.onsuccess = function () { resolve(rq.result || null); db.close(); };
+        rq.onerror = function () { reject(rq.error); db.close(); };
+      });
+    });
+  }
+  function idbSet(key, val) {
+    return idbOpen().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction('ens', 'readwrite');
+        tx.objectStore('ens').put(val, key);
+        tx.oncomplete = function () { resolve(true); db.close(); };
+        tx.onerror = function () { reject(tx.error); db.close(); };
+      });
+    });
+  }
+
+  function extractEnsemble(list) {
+    var times = list[0].hourly.time, H = times.length, points = [];
+    for (var i = 0; i < list.length; i++) {
+      var h = list[i].hourly;
+      points.push({
+        ws: ensF32(h.wind_speed_10m, H), wd: ensF32(h.wind_direction_10m, H),
+        t2: ensF32(h.temperature_2m, H), pr: ensF32(h.precipitation, H)
+      });
+    }
+    return { times: times, packed: points };
+  }
+  function ensF32(arr, H) {
+    var o = new Float32Array(H);
+    for (var k = 0; k < H; k++) { var v = arr ? arr[k] : null; o[k] = (v == null) ? NaN : +v; }
+    return o;
+  }
+
+  function loadEnsemble(force) {
     if (!data) return Promise.resolve();
     data.ensStatus = 'loading';
     updateBrand();
-    var coords = buildCoords();
     var curData = data;
-    return fetchJson(ensembleUrl(coords), 90000).then(function (raw) {
-      if (data !== curData) return;
-      var list = Array.isArray(raw) ? raw : [raw];
-      if (list.length !== coords.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + coords.length + ')');
-      mergeEnsemble(list);
-    }).catch(function (err) {
+    var key = ensCacheKey();
+    var start = data.times[0];
+
+    function useCache() {
+      return idbGet(key).then(function (c) {
+        if (data !== curData || !c) return false;
+        if (c.start !== start || !c.times || c.times.length < 720 || !c.points || c.points.length !== ALL_N) return false;
+        if (!force && (Date.now() - c.stamp) > 3 * 3600 * 1000) return false;
+        mergeEnsemble({ times: c.times, packed: c.points });
+        return true;
+      }, function () { return false; });
+    }
+    function fetchNet() {
+      var coords = buildCoords();
+      return fetchJson(ensembleUrl(coords), 90000).then(function (raw) {
+        if (data !== curData) return true;
+        var list = Array.isArray(raw) ? raw : [raw];
+        if (list.length !== coords.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + coords.length + ')');
+        var norm = extractEnsemble(list);
+        idbSet(key, { stamp: Date.now(), start: start, times: norm.times, points: norm.packed }).catch(function () {});
+        mergeEnsemble(norm);
+        return true;
+      });
+    }
+
+    var chain = force ? fetchNet().catch(function () { return useCache(); })
+      : useCache().then(function (hit) { if (!hit) return fetchNet(); });
+    return chain.catch(function (err) {
       if (data !== curData) return;
       console.warn('ensemble fetch failed', err);
-      data.ensStatus = 'failed';
-      updateBrand();
-      toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3800);
-      if (!data._ensRetried) {
-        data._ensRetried = true;
-        setTimeout(function () { if (data === curData) loadEnsemble(); }, 20000);
+      if (data.ensStatus === 'loading') {
+        data.ensStatus = 'failed';
+        updateBrand();
+        toast('중장기 앙상블(15~30일)을 불러오지 못해 14일까지 표시합니다', 3800);
+        if (!data._ensRetried) {
+          data._ensRetried = true;
+          setTimeout(function () { if (data === curData) loadEnsemble(false); }, 25000);
+        }
       }
     });
   }
 
-  function mergeEnsemble(list) {
+  function mergeEnsemble(norm) {
     var baseH = data.times.length; // 지금은 14일 = 336시간
-    var ensTimes = list[0].hourly.time;
+    var ensTimes = norm.times;
     var idxMap = new Map();
     for (var j = 0; j < ensTimes.length; j++) idxMap.set(ensTimes[j], j);
     var newTimes = data.times.slice();
@@ -527,18 +600,17 @@
 
     for (var i = 0; i < ALL_N; i++) {
       var p = data.fc[i];
-      var eh = list[i].hourly;
+      var ep = norm.packed[i];
       var nws = new Float32Array(N), nwd = new Float32Array(N), nwg = new Float32Array(N), nt2 = new Float32Array(N), npr = new Float32Array(N), npp = new Float32Array(N);
       nwg.fill(NaN); npp.fill(NaN);
       var nwc = new Uint8Array(N); nwc.fill(255);
       nws.set(p.ws); nwd.set(p.wd); nwg.set(p.wg); nt2.set(p.t2); npr.set(p.pr); npp.set(p.pp); nwc.set(p.wc);
-      var ews = eh.wind_speed_10m, ewd = eh.wind_direction_10m, et2 = eh.temperature_2m, epr = eh.precipitation;
       for (var h3 = baseH; h3 < N; h3++) {
         var m = mapIdx[h3]; if (m < 0) continue;
-        if (ews && ews[m] != null) nws[h3] = +ews[m];
-        if (ewd && ewd[m] != null) nwd[h3] = +ewd[m];
-        if (et2 && et2[m] != null) nt2[h3] = +et2[m];
-        if (epr && epr[m] != null) npr[h3] = +epr[m];
+        var a = ep.ws[m]; if (a === a) nws[h3] = a;
+        var b = ep.wd[m]; if (b === b) nwd[h3] = b;
+        var c = ep.t2[m]; if (c === c) nt2[h3] = c;
+        var d = ep.pr[m]; if (d === d) npr[h3] = d;
       }
       data.fc[i] = { ws: nws, wd: nwd, wg: nwg, t2: nt2, pr: npr, pp: npp, wc: nwc };
     }
