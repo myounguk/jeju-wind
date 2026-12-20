@@ -440,7 +440,7 @@ button:active { transform: scale(0.97); }
   position: fixed;
   left: 0; right: 0; bottom: 0;
   z-index: 1200;
-  max-height: 74vh;
+  max-height: 76vh;
   display: flex;
   flex-direction: column;
   padding: 5px 14px calc(10px + var(--safe-bottom));
@@ -507,7 +507,7 @@ button:active { transform: scale(0.97); }
   font-weight: 700;
 }
 .sh-hint { margin-left: auto; font-size: 10px; color: #7f98b3; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sh-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; flex: 1 1 auto; min-height: 60px; padding-bottom: 4px; }
+.sh-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; padding-bottom: 4px; }
 .sh-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 10px; color: #a9c1d9; font-size: 12.5px; }
 .sh-loading .spinner { width: 24px; height: 24px; border-width: 3px; }
 .sh-error { padding: 20px 10px; text-align: center; color: #ffb4b4; font-size: 12.5px; }
@@ -809,7 +809,6 @@ button:active { transform: scale(0.97); }
 }
 .dive-top { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; }
 .dive-title { font-size: 11.5px; font-weight: 800; color: #d3e8fb; letter-spacing: 0.01em; white-space: nowrap; }
-.dive-lvline { margin-top: 5px; }
 .dive-badge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 3px 9px 3px 7px; border-radius: 999px;
@@ -820,7 +819,7 @@ button:active { transform: scale(0.97); }
 .dive-card.lv-good .dive-badge { border-color: rgba(52, 211, 153, 0.62); color: #b8ffe3; }
 .dive-card.lv-mid .dive-badge { border-color: rgba(251, 191, 36, 0.62); color: #ffe9ad; }
 .dive-card.lv-bad .dive-badge { border-color: rgba(251, 113, 133, 0.65); color: #ffd0d8; }
-.dive-when { font-size: 10px; color: #9db6cf; white-space: nowrap; }
+.dive-when { margin-left: auto; font-size: 10px; color: #9db6cf; white-space: nowrap; }
 .dive-msg { margin-top: 4px; font-size: 13px; font-weight: 700; line-height: 1.4; letter-spacing: -0.01em; color: #f3fbff; }
 .dive-metrics { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; }
 .dive-metrics.n4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -886,7 +885,7 @@ button:active { transform: scale(0.97); }
     right: auto;
     bottom: calc(var(--dock-h) + 26px);
     width: 440px;
-    max-height: calc(100vh - var(--dock-h) - var(--top-h) - 84px);
+    max-height: calc(100vh - var(--dock-h) - var(--top-h) - 26px);
     transform: translateY(26px);
     opacity: 0;
     border-radius: 18px;

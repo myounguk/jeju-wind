@@ -341,8 +341,8 @@
     else if (dv.windOnly) aux += '<div class="daux-row">🌡️ 수온 예보 없음</div>';
     aux += '<div class="daux-row">🧭 ' + escHtml(dv.dirText) + '</div>';
     return '<div class="dive-top"><span class="dive-title">🤿 다이빙 적합도</span>' +
+      '<span class="dive-badge">' + lv.emoji + ' ' + lv.name + ' · ' + lv.tag + '</span>' +
       '<span class="dive-when">' + escHtml(fmtMDD(tStr) + ' ' + fmtHM(tStr)) + ' 기준</span></div>' +
-      '<div class="dive-lvline"><span class="dive-badge">' + lv.emoji + ' ' + lv.name + ' · ' + lv.tag + '</span></div>' +
       '<div class="dive-msg">' + escHtml(lv.msg) + '</div>' +
       (chips.length ? '<div class="dive-metrics' + metricsCls + '">' + chips.join('') + '</div>' : '') + longNote +
       '<div class="dive-aux">' + aux + '</div>' +
