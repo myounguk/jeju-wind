@@ -18,6 +18,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="app.css">
+<script>try{var t=localStorage.getItem('jejuWind.theme.v1');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
 </head>
 <body>
 
@@ -48,7 +49,7 @@
   <div class="sub-row">
     <div id="subRow" class="sub-chips"></div>
     <div class="sub-actions">
-      <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포 세부 다이빙 포인트 38곳 표시">🤿 다이빙 포인트</button>
+      <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포·성산 세부 다이빙 포인트 55곳 표시">🤿 다이빙 포인트</button>
       <div id="unitToggle" class="seg" aria-label="풍속 단위">
         <button data-u="ms" class="active">m/s</button>
         <button data-u="kt">kt</button>
@@ -148,18 +149,27 @@
     <button id="drawerClose" class="icon-btn" aria-label="레이어 메뉴 닫기">✕</button>
   </div>
   <div class="drawer-body">
+    <section class="dsec theme-sec" id="themeSec">
+      <div class="dtitle">🎨 화면 테마</div>
+      <div class="theme-seg" id="themeSeg" role="tablist" aria-label="화면 테마">
+        <button class="tseg-btn" data-theme="light" role="tab" aria-selected="false">☀️ 라이트</button>
+        <button class="tseg-btn active" data-theme="dark" role="tab" aria-selected="true">🌙 다크</button>
+      </div>
+      <div class="theme-hint">라이트 모드는 밝은 지도와 화이트 패널로 야외에서 보기 좋아요.</div>
+    </section>
     <section class="dsec dive-sec" id="diveSec" hidden>
       <div class="dtitle">🤿 다이빙 적합도 <span id="diveSecNote" class="dtitle-sub"></span></div>
       <div id="diveList" class="dive-list"></div>
     </section>
     <section class="dsec dpts-sec" id="divePtsSec">
-      <div class="dtitle">🗺️ 세부 다이빙 포인트 <span id="divePtsNote" class="dtitle-sub">38곳 · 탭하면 이동</span></div>
+      <div class="dtitle">🗺️ 세부 다이빙 포인트 <span id="divePtsNote" class="dtitle-sub">55곳 · 탭하면 이동</span></div>
       <div id="diveZoneChips" class="dzone-chips" role="tablist" aria-label="다이빙 포인트 권역">
         <button class="dzchip active" data-zone="all" role="tab">전체</button>
         <button class="dzchip" data-zone="범섬" role="tab">범섬</button>
         <button class="dzchip" data-zone="문섬" role="tab">문섬</button>
         <button class="dzchip" data-zone="섶섬" role="tab">섶섬</button>
         <button class="dzchip" data-zone="연안" role="tab">연안</button>
+        <button class="dzchip" data-zone="성산" role="tab">성산</button>
       </div>
       <div id="divePtsList" class="dpts-list"></div>
     </section>

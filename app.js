@@ -86,7 +86,11 @@
   var DIVE_POINT_MAP = {};
   for (var dpi0 = 0; dpi0 < DIVE_POINTS.length; dpi0++) DIVE_POINT_MAP[DIVE_POINTS[dpi0].id] = DIVE_POINTS[dpi0];
   var DIVE_POINT_ZOOM = 12.5;
-  var DIVE_ZONES = ['all', '범섬', '문섬', '섶섬', '연안'];
+  var DIVE_POINT_MIN_ZOOM = 9;   /* zoom < 9: 대륙·아시아 뷰에서는 세부 포인트를 숨긴다 */
+  var DIVE_ZONES = ['all', '범섬', '문섬', '섶섬', '연안', '성산'];
+  var THEME_KEY = 'jejuWind.theme.v1';
+  var BASE_URL_DARK = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+  var BASE_URL_LIGHT = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
   var EXTRA_PLACES = [
     { id: 'seoul', name: '서울', lat: 37.5665, lon: 126.9780, prio: 13 },
     { id: 'busan', name: '부산', lat: 35.1796, lon: 129.0756, prio: 14 },
@@ -128,7 +132,7 @@
   var state = {
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
-    divePtsOn: false, diveZone: 'all',
+    divePtsOn: false, diveZone: 'all', theme: 'dark',
     detail: null, sheetTab: 'hourly', detailTab: 'dive', _detailKey: null,
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
@@ -144,8 +148,10 @@
   var radarBar, radarLiveBtn, radarInfo;
   var drawer, drawerBackdrop, drawerClose, drawerRadar, dUnitSeg, altSeg, swParticles, swIsobars;
   var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
+  var themeSeg;
   var radarLayer = null;
   var baseLayer = null, osmLayer = null, detailMode = false;
+  var coastLayers = [];
 
   var data = null;
   var map = null;
@@ -517,10 +523,12 @@
     var cont = map.getContainer();
     var z = map.getZoom();
     var zoomOn = z >= DIVE_POINT_ZOOM;
-    var on = zoomOn || !!state.divePtsOn;
+    var minOk = z >= DIVE_POINT_MIN_ZOOM; /* 아시아 전경(zoom < 9)에서는 토글이 켜져 있어도 점을 숨긴다 */
+    var on = minOk && (zoomOn || !!state.divePtsOn);
     cont.classList.toggle('divepts-on', on);
     cont.classList.toggle('divepts-labels', zoomOn);
     cont.classList.toggle('divefocus', zoomOn);
+    cont.classList.toggle('divepts-toofar', !minOk);
     if (divePtsBtn) {
       divePtsBtn.classList.toggle('active', !!state.divePtsOn);
       divePtsBtn.setAttribute('aria-pressed', state.divePtsOn ? 'true' : 'false');
@@ -544,7 +552,8 @@
     updateDivePointMode();
     if (nv) {
       var z = map ? map.getZoom() : 0;
-      toast(z >= DIVE_POINT_ZOOM ? '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳을 표시합니다' : '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 서귀포를 확대하면 이름이 보여요', 2600);
+      if (z < DIVE_POINT_MIN_ZOOM) toast('🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 지도를 확대하면 보여요', 2600);
+      else toast(z >= DIVE_POINT_ZOOM ? '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳을 표시합니다' : '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 서귀포·성산을 확대하면 이름이 보여요', 2600);
       if (z >= DIVE_POINT_ZOOM) scheduleDivePointLayout();
     } else {
       toast('세부 다이빙 포인트 표시를 껐어요', 1800);
@@ -648,7 +657,10 @@
 
   /* 지금 세부 다이빙 포인트가 지도에 보이는 상태인가 (zoom>=12.5 또는 🤿 토글 ON) */
   function divePointsShown() {
-    return !!(map && (state.divePtsOn || map.getZoom() >= DIVE_POINT_ZOOM));
+    if (!map) return false;
+    var z = map.getZoom();
+    if (z < DIVE_POINT_MIN_ZOOM) return false; /* 멀리 축소했을 때는 점을 그리지 않는다 */
+    return !!(state.divePtsOn || z >= DIVE_POINT_ZOOM);
   }
 
   /* 탭한 지점에서 가장 가까운 '보이는' 세부 다이빙 포인트(점 또는 이름표)를 화면 픽셀 거리로 찾는다.
@@ -1225,9 +1237,10 @@
     map.attributionControl.setPrefix(false);
     L.control.zoom({ position: 'topright' }).addTo(map);
 
-    /* Label-free dark basemap (CartoDB dark_nolabels now needs an API key; Esri Dark Gray Base is key-free). */
+    /* Label-free basemap (CartoDB dark_nolabels now needs an API key; Esri Gray Base is key-free).
+       🌙 dark theme: Esri Dark Gray Base · ☀️ light theme: Esri Light Gray Base (밝고 깔끔한 지도). */
     var esriAttr = 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> · Weather <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · Radar <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>';
-    baseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+    baseLayer = L.tileLayer(isLightTheme() ? BASE_URL_LIGHT : BASE_URL_DARK, {
       minZoom: 3, maxZoom: 18, attribution: esriAttr
     }).addTo(map);
 
@@ -1258,18 +1271,17 @@
     heatCtx = heatCanvas.getContext('2d');
     isobarCtx = isobarCanvas.getContext('2d');
 
-    /* Crisp Jeju coastline: soft outer glow + bright shoreline (always drawn) */
-    var glowStyle = { color: '#4fc3ff', weight: 6, opacity: 0.15, fill: false, interactive: false };
-    var coastStyle = { color: 'rgba(175,232,255,0.95)', weight: 1.7, opacity: 0.95, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
-    var isletGlow = { color: '#4fc3ff', weight: 3.5, opacity: 0.13, fill: false, interactive: false };
-    var isletStyle = { color: 'rgba(175,232,255,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false };
+    /* Crisp Jeju coastline: soft outer glow + shoreline. Colors follow the theme
+       (dark: glowing cyan on dark tiles · light: deep navy/slate on bright tiles). */
+    var cs0 = coastStylesFor(state.theme);
+    coastLayers = [];
     if (window.JEJU_GEO.island && window.JEJU_GEO.island[0]) {
-      L.polygon(window.JEJU_GEO.island[0], glowStyle).addTo(map);
-      L.polygon(window.JEJU_GEO.island[0], coastStyle).addTo(map);
+      coastLayers.push({ kind: 'glow', layer: L.polygon(window.JEJU_GEO.island[0], cs0.glow).addTo(map) });
+      coastLayers.push({ kind: 'coast', layer: L.polygon(window.JEJU_GEO.island[0], cs0.coast).addTo(map) });
     }
     (window.JEJU_GEO.islets || []).forEach(function (ring) {
-      L.polygon(ring, isletGlow).addTo(map);
-      L.polygon(ring, isletStyle).addTo(map);
+      coastLayers.push({ kind: 'isletGlow', layer: L.polygon(ring, cs0.isletGlow).addTo(map) });
+      coastLayers.push({ kind: 'islet', layer: L.polygon(ring, cs0.islet).addTo(map) });
     });
 
     /* Subtle Korean geographic labels around Jeju */
@@ -1342,8 +1354,80 @@
       divePointById: divePointById,
       get divePoints() { return DIVE_POINTS; },
       get diveMarkers() { return diveMarkers; },
-      get diveLayout() { return lastDiveLayout; }
+      get diveLayout() { return lastDiveLayout; },
+      get theme() { return state.theme; },
+      setTheme: setTheme,
+      divePointMinZoom: DIVE_POINT_MIN_ZOOM
     };
+    map.getContainer().classList.toggle('theme-light', isLightTheme());
+  }
+
+  /* =========================================================
+   *  ☀️ Light / 🌙 Dark theme
+   *  localStorage(jejuWind.theme.v1) · ☰ drawer 상단 토글
+   * ========================================================= */
+  function isLightTheme() { return state.theme === 'light'; }
+  function readSavedTheme() {
+    try {
+      var t = localStorage.getItem(THEME_KEY);
+      if (t === 'light' || t === 'dark') return t;
+    } catch (e) {}
+    return 'dark';
+  }
+  function coastStylesFor(theme) {
+    var light = theme === 'light';
+    return {
+      glow: light ? { color: '#1d3f6e', weight: 6, opacity: 0.10, fill: false, interactive: false }
+                  : { color: '#4fc3ff', weight: 6, opacity: 0.15, fill: false, interactive: false },
+      coast: light ? { color: 'rgba(18,45,84,0.92)', weight: 1.7, opacity: 0.95, fillColor: '#2a5b96', fillOpacity: 0.055, interactive: false }
+                   : { color: 'rgba(175,232,255,0.95)', weight: 1.7, opacity: 0.95, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false },
+      isletGlow: light ? { color: '#1d3f6e', weight: 3.5, opacity: 0.10, fill: false, interactive: false }
+                       : { color: '#4fc3ff', weight: 3.5, opacity: 0.13, fill: false, interactive: false },
+      islet: light ? { color: 'rgba(18,45,84,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#2a5b96', fillOpacity: 0.055, interactive: false }
+                   : { color: 'rgba(175,232,255,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false }
+    };
+  }
+  function updateThemeUI() {
+    var light = isLightTheme();
+    document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+    document.documentElement.classList.toggle('theme-light', light);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', light ? '#eef3f8' : '#070d18');
+    if (themeSeg) {
+      var btns = themeSeg.querySelectorAll('.tseg-btn');
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].dataset.theme === state.theme;
+        btns[i].classList.toggle('active', on);
+        btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+  }
+  function applyThemeToMap() {
+    var light = isLightTheme();
+    if (map) map.getContainer().classList.toggle('theme-light', light);
+    if (baseLayer) baseLayer.setUrl(light ? BASE_URL_LIGHT : BASE_URL_DARK);
+    var cs = coastStylesFor(state.theme);
+    for (var i = 0; i < coastLayers.length; i++) {
+      var c = coastLayers[i];
+      var st = c.kind === 'glow' ? cs.glow : c.kind === 'coast' ? cs.coast : c.kind === 'isletGlow' ? cs.isletGlow : cs.islet;
+      c.layer.setStyle(st);
+    }
+    if (pickMarker) pickMarker.setStyle({ color: light ? '#0b1b33' : '#ffffff' });
+    if (map && data) { scheduleHeat(); scheduleIsobar(); resetParticles(); }
+  }
+  function setTheme(theme, opts) {
+    var t = theme === 'light' ? 'light' : 'dark';
+    var changed = t !== state.theme;
+    state.theme = t;
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+    updateThemeUI();
+    if (map) applyThemeToMap();
+    if (changed && !(opts && opts.silent)) toast(t === 'light' ? '☀️ 라이트 모드로 전환했어요' : '🌙 다크 모드로 전환했어요', 1800);
+    return t;
+  }
+  function initTheme() {
+    state.theme = readSavedTheme();
+    updateThemeUI();
   }
 
   /* Zoom >= 12: bright OpenStreetMap detail layer on, Esri dark base faded out, heatmap softened.
@@ -2306,8 +2390,9 @@
       if (segs.length) levels.push({ lv: lv, segs: segs });
     }
     if (!levels.length) return;
+    var brightIso = detailMode || isLightTheme();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = detailMode ? 'rgba(20,40,92,0.60)' : 'rgba(205,228,255,0.62)';
+    ctx.strokeStyle = brightIso ? 'rgba(20,40,92,0.60)' : 'rgba(205,228,255,0.62)';
     ctx.lineWidth = 1.25;
     for (var li = 0; li < levels.length; li++) {
       var sg = levels[li].segs;
@@ -2329,9 +2414,9 @@
       var lx = (sgs[best][0] + sgs[best][2]) / 2, ly = (sgs[best][1] + sgs[best][3]) / 2;
       var txt = String(Math.round(lvl));
       var tw = ctx.measureText(txt).width;
-      ctx.fillStyle = detailMode ? 'rgba(255,255,255,0.82)' : 'rgba(6,12,22,0.74)';
+      ctx.fillStyle = brightIso ? 'rgba(255,255,255,0.82)' : 'rgba(6,12,22,0.74)';
       roundRectPath(ctx, lx - tw / 2 - 4, ly - 7, tw + 8, 14, 4); ctx.fill();
-      ctx.fillStyle = detailMode ? 'rgba(14,28,64,0.95)' : 'rgba(226,240,255,0.94)';
+      ctx.fillStyle = brightIso ? 'rgba(14,28,64,0.95)' : 'rgba(226,240,255,0.94)';
       ctx.fillText(txt, lx, ly + 0.5);
     }
   }
@@ -2397,9 +2482,9 @@
     var fade = 1 - Math.pow(0.925, dt * 60);
     ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
     ctx.fillRect(0, 0, pW, pH);
-    /* Bright OSM detail map (zoom >= 12): dark indigo/purple particles blended source-over.
-       Dark map (zoom < 12): glowing white particles blended with lighter. */
-    var bright = detailMode;
+    /* Bright map (zoom >= 12 OSM detail or ☀️ light theme): deep indigo/violet particles blended source-over.
+       Dark map: glowing white particles blended with lighter. */
+    var bright = detailMode || isLightTheme();
     ctx.globalCompositeOperation = bright ? 'source-over' : 'lighter';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -3917,6 +4002,8 @@
     drawerBackdrop.addEventListener('click', closeDrawer);
     drawerRadar.addEventListener('click', function () { closeDrawer(); enterRadar(); });
     drawer.addEventListener('click', function (e) {
+      var tbtn = e.target.closest('#themeSeg .tseg-btn');
+      if (tbtn) { setTheme(tbtn.dataset.theme || 'dark'); return; }
       var zchip = e.target.closest('.dzchip');
       if (zchip) {
         state.diveZone = zchip.dataset.zone || 'all';
@@ -4063,7 +4150,9 @@
     searchResults = $('searchResults'); searchStatus = $('searchStatus'); favList = $('favList');
     searchBtn = $('searchBtn'); menuBtn = $('menuBtn');
     khoaStatus = $('khoaStatus'); khoaKeyInput = $('khoaKeyInput'); khoaSaveBtn = $('khoaSaveBtn'); khoaClearBtn = $('khoaClearBtn');
+    themeSeg = $('themeSeg');
 
+    initTheme();
     consumeKhoaHash();
     updateKhoaUI();
     initMap();
