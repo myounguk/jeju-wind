@@ -16,7 +16,8 @@
    * ========================================================= */
   var KT = 1.943844;
   var FC_HOURLY = 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,temperature_2m,precipitation,precipitation_probability,weather_code,cloud_cover,pressure_msl,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa';
-  var MA_HOURLY = 'wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,sea_surface_temperature';
+  var MA_HOURLY = 'wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,sea_surface_temperature,sea_level_height_msl';
+  var FC_DAILY = 'sunrise,sunset';
   var AQ_HOURLY = 'pm10,pm2_5';
   var FC_KEYS = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
   var GRID_ROWS = 4, GRID_COLS = 5; // dynamic viewport grid: 4×5 = 20 points
@@ -126,8 +127,9 @@
   };
 
   function $(id) { return document.getElementById(id); }
-  var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shHint, shClose, shFav;
-  var shDive, diveSec, diveList, diveSecNote;
+  var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shRows, shHint, shClose, shFav;
+  var shDive, shTide, diveSec, diveList, diveSecNote;
+  var khoaStatus, khoaKeyInput, khoaSaveBtn, khoaClearBtn;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
   var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl, longBadge;
   var radarBar, radarLiveBtn, radarInfo;
@@ -382,6 +384,427 @@
     }
   }
 
+  /* =========================================================
+   *  🌊 물때 · 만조·간조 & 일출·일몰
+   *  Marine API sea_level_height_msl(10일) + Forecast API daily sunrise/sunset
+   *  극값은 인접 3점 2차 포물선 보간으로 분 단위 시각을 구한다.
+   * ========================================================= */
+  var TIDE_DISCLAIMER = '※ 무료 해양 모델 예측 기준이라 공식 물때표와 15~20분 차이가 있을 수 있어요.';
+  var TIDE_LONG_MSG = '파도·만조 예보는 10일까지 제공돼요 (음력 물때만 표시)';
+
+  /* 한국 표준 8물식: 1일=8물 … 6일=13물, 7일=조금, 8일=무시, 9일=1물 … 13일=5물, 15일=7물 … */
+  function koreanTideName(day) {
+    if (day === 7 || day === 22) return '조금';
+    if (day === 8 || day === 23) return '무시';
+    var n;
+    if (day <= 6) n = day + 7;
+    else if (day <= 14) n = day - 8;
+    else if (day <= 21) n = day - 8;
+    else n = day - 23;
+    return n + '물';
+  }
+  function lunarDateFor(dateStr) {
+    try {
+      if (typeof Intl === 'undefined' || !Intl.DateTimeFormat) return null;
+      var d = new Date(dateStr + 'T12:00:00+09:00');
+      if (isNaN(d.getTime())) return null;
+      var parts = new Intl.DateTimeFormat('ko-KR-u-ca-chinese', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric' }).formatToParts(d);
+      var mo = 0, dy = 0;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].type === 'month') mo = parseInt(parts[i].value, 10);
+        else if (parts[i].type === 'day') dy = parseInt(parts[i].value, 10);
+      }
+      if (mo > 0 && dy > 0) return { month: mo, day: dy };
+    } catch (e) {}
+    return null;
+  }
+  function lunarBadgeText(lunar) {
+    if (!lunar) return '';
+    return '음력 ' + lunar.month + '.' + lunar.day + ' · ' + koreanTideName(lunar.day);
+  }
+  function fmtMinutesOfDay(mins) {
+    var total = Math.round(mins);
+    if (total < 0) total = 0;
+    total %= 1440;
+    return pad2(Math.floor(total / 60)) + ':' + pad2(total % 60);
+  }
+  function fmtDur(mins) {
+    mins = Math.max(0, Math.round(mins || 0));
+    var h = Math.floor(mins / 60), m = mins % 60;
+    if (h <= 0) return m + '분';
+    return h + '시간' + (m ? ' ' + m + '분' : '');
+  }
+
+  /* 전체 해수면 시계열에서 극댓값(만조)·극솟값(간조) 목록 추출 + 2차 포물선 보간 */
+  function extractTideExtrema(maTimes, sl) {
+    var out = [];
+    if (!maTimes || !sl || sl.length < 3) return out;
+    var n = Math.min(maTimes.length, sl.length);
+    for (var k = 1; k < n - 1; k++) {
+      var y0 = sl[k - 1], y1 = sl[k], y2 = sl[k + 1];
+      if (!(y0 === y0 && y1 === y1 && y2 === y2)) continue;
+      var type = null;
+      if (y1 > y0 && y1 >= y2) type = 'high';
+      else if (y1 < y0 && y1 <= y2) type = 'low';
+      if (!type) continue;
+      var denom = y0 - 2 * y1 + y2;
+      var off = denom !== 0 ? 0.5 * (y0 - y2) / denom : 0;
+      if (!(off === off)) off = 0;
+      if (off > 0.5) off = 0.5; else if (off < -0.5) off = -0.5;
+      var hour = +maTimes[k].slice(11, 13);
+      var mins = Math.round((hour + off) * 60);
+      if (mins < 0) mins = 0; else if (mins > 1439) mins = 1439;
+      out.push({ type: type, k: k, date: maTimes[k].slice(0, 10), minutes: mins, hhmm: fmtMinutesOfDay(mins), hourFloat: hour + off, value: y1, offset: off });
+    }
+    return out;
+  }
+  function tideExtremaForDate(extrema, dateStr) {
+    var out = [];
+    for (var i = 0; i < extrema.length; i++) if (extrema[i].date === dateStr) out.push(extrema[i]);
+    return out;
+  }
+  /* 선택 시각 직전→다음 극값 사이에서 들물(밀물)/날물(썰물) 판정 */
+  function tideFlowAt(maTimes, sl, extrema, idx) {
+    if (!maTimes || !sl || !extrema || idx < 0) return null;
+    var tAbs = idx * 60;
+    var prev = null, next = null;
+    for (var i = 0; i < extrema.length; i++) {
+      var e = extrema[i];
+      var a = e.k * 60 + e.offset * 60;
+      if (a <= tAbs + 1e-6) prev = e; else { next = e; break; }
+    }
+    var rising = null;
+    if (next) rising = (next.type === 'high');
+    else {
+      var v0 = sl[idx], v1 = sl[idx + 1];
+      if (v0 === v0 && v1 === v1) rising = v1 > v0;
+      else if (prev) rising = (prev.type === 'low');
+    }
+    if (rising == null) return null;
+    var untilMin = next ? Math.max(0, Math.round((next.k * 60 + next.offset * 60) - tAbs)) : null;
+    return { rising: rising, prev: prev, next: next, untilMin: untilMin, label: rising ? '들물' : '날물', sub: rising ? '밀물' : '썰물' };
+  }
+  function sunTimesFor(fc, dateStr) {
+    if (!fc || !fc.sr || !fc.ss) return null;
+    for (var i = 0; i < fc.sr.length; i++) {
+      var s = fc.sr[i];
+      if (s && s.slice(0, 10) === dateStr) return { sunrise: s.slice(11, 16), sunset: fc.ss[i] ? fc.ss[i].slice(11, 16) : '' };
+    }
+    return null;
+  }
+  /* 하루 해수면 곡선 SVG 스파크라인 (만조·간조 점 + 선택 시각 표시) */
+  function tideSparkSvg(pts, extDay, selMinutes) {
+    if (!pts || pts.length < 2) return '';
+    var W = 340, H = 36, padX = 10, padY = 5;
+    var mn = Infinity, mx = -Infinity;
+    for (var j = 0; j < pts.length; j++) { if (pts[j].v < mn) mn = pts[j].v; if (pts[j].v > mx) mx = pts[j].v; }
+    for (var e0 = 0; e0 < (extDay ? extDay.length : 0); e0++) {
+      var ev0 = extDay[e0].value;
+      if (ev0 === ev0) { if (ev0 < mn) mn = ev0; if (ev0 > mx) mx = ev0; }
+    }
+    var span = mx - mn;
+    if (!(span > 1e-6)) span = 1;
+    var minH = pts[0].h, hours = pts[pts.length - 1].h - minH;
+    if (!(hours > 0)) hours = 23;
+    function xOfHour(h) { return padX + (Math.max(0, Math.min(hours, h - minH)) / hours) * (W - padX * 2); }
+    function yOfVal(v) { return padY + (1 - (v - mn) / span) * (H - padY * 2); }
+    var line = '', firstX = '', lastX = '';
+    for (var p = 0; p < pts.length; p++) {
+      var x = xOfHour(pts[p].h).toFixed(1), y = yOfVal(pts[p].v).toFixed(1);
+      if (p === 0) { line = 'M' + x + ' ' + y; firstX = x; } else line += ' L' + x + ' ' + y;
+      lastX = x;
+    }
+    var area = line + ' L' + lastX + ' ' + H + ' L' + firstX + ' ' + H + ' Z';
+    var dots = '';
+    for (var e = 0; e < (extDay ? extDay.length : 0); e++) {
+      var ex = extDay[e];
+      var eh = (ex.hourFloat != null) ? ex.hourFloat : (ex.minutes / 60);
+      var cx = xOfHour(eh).toFixed(1);
+      var cy = yOfVal(ex.value).toFixed(1);
+      dots += '<circle class="ts-dot ' + ex.type + '" cx="' + cx + '" cy="' + cy + '" r="3.2"/>';
+    }
+    var nowMark = '';
+    if (selMinutes != null && selMinutes === selMinutes) {
+      var nx = xOfHour(Math.min(23, selMinutes / 60)).toFixed(1);
+      nowMark = '<line class="ts-now" x1="' + nx + '" y1="2" x2="' + nx + '" y2="' + (H - 2) + '"/>';
+    }
+    return '<svg class="tide-spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path class="ts-area" d="' + area + '"/>' +
+      '<path class="ts-line" d="' + line + '"/>' + dots + nowMark + '</svg>';
+  }
+  function buildTideSpark(maTimes, sl, dateStr, extDay, selMinutes) {
+    if (!maTimes || !sl) return '';
+    var pts = [];
+    for (var i = 0; i < maTimes.length && i < sl.length; i++) {
+      if (maTimes[i].slice(0, 10) !== dateStr) continue;
+      var v = sl[i]; if (!(v === v)) continue;
+      pts.push({ h: +maTimes[i].slice(11, 13), v: v });
+    }
+    return tideSparkSvg(pts, extDay, selMinutes);
+  }
+  /* KHOA 공식 만조·간조 4점 사이를 코사인 곡선으로 이어 하루 해수면 곡선 스파크라인을 그린다. */
+  function buildKhoaSpark(extDay, selMinutes) {
+    if (!extDay || !extDay.length) return '';
+    var vals = [];
+    for (var i = 0; i < extDay.length; i++) { var v = extDay[i].value; if (v === v) vals.push(v); }
+    if (vals.length < 2) return '';
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    var cps = [];
+    var first = extDay[0], last = extDay[extDay.length - 1];
+    cps.push({ t: first.minutes - 372, v: first.type === 'low' ? mx : mn });
+    for (var j = 0; j < extDay.length; j++) {
+      var e = extDay[j];
+      cps.push({ t: e.minutes, v: (e.value === e.value) ? e.value : (e.type === 'high' ? mx : mn) });
+    }
+    cps.push({ t: last.minutes + 372, v: last.type === 'high' ? mn : mx });
+    var pts = [];
+    for (var h = 0; h < 24; h++) {
+      var m = h * 60, val = cps[0].v;
+      for (var k = 0; k < cps.length - 1; k++) {
+        var a = cps[k], b = cps[k + 1];
+        if (m >= a.t && m <= b.t) {
+          var f = (b.t - a.t) ? (m - a.t) / (b.t - a.t) : 0;
+          val = (a.v + b.v) / 2 + ((a.v - b.v) / 2) * Math.cos(Math.PI * f);
+          break;
+        }
+      }
+      pts.push({ h: h, v: val });
+    }
+    return tideSparkSvg(pts, extDay, selMinutes);
+  }
+
+  /* =========================================================
+   *  🏛️ 국립해양조사원(KHOA) 공식 조석예보 (공공데이터포털)
+   *  API 키는 사용자 브라우저 localStorage에만 저장하고 공개 코드에는 넣지 않는다.
+   *  키가 없거나 해외·오류·자료 없음이면 Open-Meteo 무료 모델로 자동 대체한다.
+   * ========================================================= */
+  var KHOA_KEY_LS = 'jejuWind.khoaKey.v1';
+  var KHOA_URL = 'https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService';
+  var KHOA_STATIONS = [
+    { code: 'DT_0010', name: '서귀포', lat: 33.240, lon: 126.562 },
+    { code: 'DT_0004', name: '제주', lat: 33.527, lon: 126.543 },
+    { code: 'DT_0022', name: '성산포', lat: 33.475, lon: 126.928 },
+    { code: 'DT_0023', name: '모슬포', lat: 33.214, lon: 126.251 },
+    { code: 'DT_0021', name: '추자도', lat: 33.962, lon: 126.300 }
+  ];
+  var KHOA_MAX_KM = 60;
+  var KHOA_TTL = 30 * 60 * 1000;
+  var khoaCache = new Map();
+  var khoaPending = {};
+
+  function getKhoaKey() {
+    try { return (localStorage.getItem(KHOA_KEY_LS) || '').trim(); } catch (e) { return ''; }
+  }
+  function updateKhoaUI() {
+    if (!khoaStatus) return;
+    var has = !!getKhoaKey();
+    khoaStatus.textContent = has ? '공식 물때 사용 중' : '무료 모델 사용 중';
+    khoaStatus.className = 'khoa-status' + (has ? ' on' : '');
+    if (khoaKeyInput) {
+      khoaKeyInput.value = '';
+      khoaKeyInput.placeholder = has ? '저장됨 · 바꾸려면 새 키 입력' : '공공데이터포털 인증키 붙여넣기';
+    }
+    if (khoaClearBtn) khoaClearBtn.disabled = !has;
+  }
+  function saveKhoaKey(v) {
+    v = String(v == null ? '' : v).trim();
+    try {
+      if (v) localStorage.setItem(KHOA_KEY_LS, v);
+      else localStorage.removeItem(KHOA_KEY_LS);
+    } catch (e) {}
+    khoaCache.clear();
+    for (var k in khoaPending) { if (Object.prototype.hasOwnProperty.call(khoaPending, k)) delete khoaPending[k]; }
+    updateKhoaUI();
+  }
+  /* URL 해시 #khoaKey=... 로 들어오면 자동 저장 후 주소창에서 즉시 제거 */
+  function consumeKhoaHash() {
+    try {
+      var h = location.hash || '';
+      if (h.indexOf('khoaKey=') < 0) return false;
+      var parts = h.replace(/^#/, '').split('&');
+      var saved = false;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].indexOf('khoaKey=') === 0) {
+          var v = parts[i].slice(8);
+          try { v = decodeURIComponent(v); } catch (e) {}
+          v = (v || '').trim();
+          if (v) { saveKhoaKey(v); saved = true; }
+        }
+      }
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e2) { location.hash = ''; }
+      return saved;
+    } catch (e) { return false; }
+  }
+  function khoaStationFor(lat, lon) {
+    if (lat !== lat || lon !== lon) return null;
+    if (lat < 32.0 || lat > 39.5 || lon < 124.0 || lon > 132.0) return null;
+    var best = null, bd = Infinity;
+    for (var i = 0; i < KHOA_STATIONS.length; i++) {
+      var s = KHOA_STATIONS[i];
+      var d = haversine(lat, lon, s.lat, s.lon);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return (best && bd <= KHOA_MAX_KM) ? best : null;
+  }
+  function khoaCacheKey(st, dateStr) { return st.code + '|' + dateStr; }
+  function khoaReqDate(dateStr) { return dateStr.replace(/-/g, ''); }
+  function khoaKeyForQuery(k) { return /%[0-9A-Fa-f]{2}/.test(k) ? k : encodeURIComponent(k); }
+  function parseKhoaTide(raw, dateStr, station) {
+    var root = (raw && raw.response) ? raw.response : raw;
+    var body = root && root.body;
+    if (!body && root && root.items) body = root;
+    var it = body && body.items && body.items.item;
+    var items = [];
+    if (Array.isArray(it)) items = it; else if (it) items = [it];
+    var ext = [], stName = station ? station.name : '';
+    for (var i = 0; i < items.length; i++) {
+      var r = items[i];
+      if (!r) continue;
+      var dt = String(r.predcDt == null ? '' : r.predcDt).trim();
+      if (dt.slice(0, 10) !== dateStr) continue;
+      var hm = dt.slice(11, 16);
+      var hh = parseInt(hm.slice(0, 2), 10), mm = parseInt(hm.slice(3, 5), 10);
+      if (!(hh >= 0 && hh < 24 && mm >= 0 && mm < 60)) continue;
+      var sc = String(r.extrSe == null ? '' : r.extrSe).trim();
+      var type = (sc === '1' || sc === '3') ? 'high' : ((sc === '2' || sc === '4') ? 'low' : null);
+      if (!type) continue;
+      var lvl = (r.predcTdlvVl == null || r.predcTdlvVl === '') ? NaN : +r.predcTdlvVl;
+      ext.push({ type: type, date: dateStr, minutes: hh * 60 + mm, hhmm: pad2(hh) + ':' + pad2(mm), value: lvl, levelCm: lvl, source: 'khoa' });
+      if (r.obsvtrNm) stName = String(r.obsvtrNm).trim();
+    }
+    ext.sort(function (a, b) { return a.minutes - b.minutes; });
+    return { extrema: ext, stationName: stName };
+  }
+  function fetchKhoaTide(station, dateStr, onDone) {
+    var key = getKhoaKey();
+    if (!key) { if (onDone) onDone(); return; }
+    var ck = khoaCacheKey(station, dateStr);
+    if (khoaPending[ck]) return;
+    khoaPending[ck] = true;
+    var url = KHOA_URL + '?serviceKey=' + khoaKeyForQuery(key) + '&obsCode=' + encodeURIComponent(station.code) +
+      '&reqDate=' + encodeURIComponent(khoaReqDate(dateStr)) + '&type=json&numOfRows=10&pageNo=1';
+    fetchJson(url, 12000).then(function (raw) {
+      var root = (raw && raw.response) ? raw.response : raw;
+      var rc = root && root.header && root.header.resultCode;
+      var parsed = parseKhoaTide(raw, dateStr, station);
+      if (rc != null && String(rc) !== '00') khoaCache.set(ck, { stamp: Date.now(), status: 'error' });
+      else if (!parsed.extrema.length) khoaCache.set(ck, { stamp: Date.now(), status: 'empty' });
+      else khoaCache.set(ck, { stamp: Date.now(), status: 'ok', extrema: parsed.extrema, stationName: parsed.stationName });
+      delete khoaPending[ck];
+      if (onDone) onDone();
+    }, function (err) {
+      console.warn('KHOA tide fetch failed (falling back to Open-Meteo model)', err);
+      khoaCache.set(ck, { stamp: Date.now(), status: 'error' });
+      delete khoaPending[ck];
+      if (onDone) onDone();
+    });
+  }
+  function khoaFlowAt(ext, selMinutes) {
+    if (!ext || !ext.length) return null;
+    var prev = null, next = null;
+    for (var i = 0; i < ext.length; i++) {
+      if (ext[i].minutes <= selMinutes) prev = ext[i]; else { next = ext[i]; break; }
+    }
+    var rising;
+    if (next) rising = (next.type === 'high');
+    else rising = !!(prev && prev.type === 'low');
+    var untilMin = next ? Math.max(0, next.minutes - selMinutes) : null;
+    return { rising: rising, prev: prev, next: next, untilMin: untilMin, label: rising ? '들물' : '날물', sub: rising ? '밀물' : '썰물' };
+  }
+  function applyKhoaToTide(td, khoa, tStr) {
+    if (!td || !khoa || !khoa.extrema || !khoa.extrema.length) return td;
+    var selMinutes = (+tStr.slice(11, 13)) * 60 + (+tStr.slice(14, 16));
+    td.khoa = { stationName: khoa.stationName, extrema: khoa.extrema };
+    td.extrema = khoa.extrema;
+    td.noSea = false; td.long = false;
+    td.flow = khoaFlowAt(khoa.extrema, selMinutes);
+    td.spark = buildKhoaSpark(khoa.extrema, selMinutes);
+    return td;
+  }
+  function khoaMaybeRender() {
+    var d = state.detail;
+    if (!d || d.loading || d.error) return;
+    var times = detailTimes(d);
+    if (!times || !times.length) return;
+    var hour = Math.min(state.hour, times.length - 1);
+    var tStr = times[hour];
+    var td = tideEvaluate(detailFc(d), detailMa(d), times, hour, tStr);
+    if (!td) return;
+    if (!td.long) {
+      var st = khoaStationFor(d.lat, d.lon);
+      var hit = st ? khoaCache.get(khoaCacheKey(st, td.date)) : null;
+      if (hit && hit.status === 'ok' && (Date.now() - hit.stamp <= KHOA_TTL)) applyKhoaToTide(td, hit, tStr);
+    }
+    setTideCard(td);
+  }
+  function tideEvaluate(fc, maAll, times, hour, tStr) {
+    var maTimes = (data && data.ma && data.ma.times) ? data.ma.times : null;
+    var dateStr = tStr.slice(0, 10);
+    var lunar = lunarDateFor(dateStr);
+    var sun = sunTimesFor(fc, dateStr);
+    var td = { date: dateStr, lunar: lunar, tideName: lunar ? koreanTideName(lunar.day) : null, sun: sun, long: false, noSea: false, extrema: [], flow: null, spark: '' };
+    var sl = maAll && maAll.sl ? maAll.sl : null;
+    var hasDate = !!(maTimes && maTimes.indexOf(dateStr + 'T00:00') >= 0);
+    if (!hasDate) { td.long = true; return td; }
+    if (!sl || !sl.length) { td.noSea = true; return td; }
+    var extAll = extractTideExtrema(maTimes, sl);
+    td.extrema = tideExtremaForDate(extAll, dateStr);
+    var tIdx = maTimes.indexOf(tStr);
+    if (tIdx < 0) tIdx = maTimes.indexOf(dateStr + 'T00:00') + (+tStr.slice(11, 13));
+    td.flow = tideFlowAt(maTimes, sl, extAll, tIdx);
+    var hh = +tStr.slice(11, 13), mm = +tStr.slice(14, 16);
+    td.spark = buildTideSpark(maTimes, sl, dateStr, td.extrema, hh * 60 + mm);
+    return td;
+  }
+  function tideSunLine(sun) {
+    if (!sun || !sun.sunrise) return '';
+    return '<div class="tide-sun">🌅 일출 ' + escHtml(sun.sunrise) + (sun.sunset ? ' · 🌇 일몰 ' + escHtml(sun.sunset) : '') + '</div>';
+  }
+  function tideCardHTML(td) {
+    var srcBadge = td.khoa ? '<span class="tide-src">🏛️ 국립해양조사원 공식</span>' : '';
+    var badge = td.lunar
+      ? '<span class="tide-lunar" title="' + escHtml('음력 ' + td.lunar.month + '월 ' + td.lunar.day + '일 · ' + koreanTideName(td.lunar.day)) + '">' + escHtml(lunarBadgeText(td.lunar)) + '</span>'
+      : '<span class="tide-lunar dim">음력 물때 정보 없음</span>';
+    var head = '<div class="tide-top"><span class="tide-title">🌊 물때 · 만조·간조</span>' + srcBadge + badge + '</div>';
+    var noteTxt = td.khoa
+      ? '국립해양조사원 공식 조석예보 기준 (가장 가까운 관측소: ' + td.khoa.stationName + ')'
+      : TIDE_DISCLAIMER;
+    var note = '<div class="tide-note">' + escHtml(noteTxt) + '</div>';
+    if (td.long) {
+      return head + '<div class="tide-long">' + escHtml(TIDE_LONG_MSG) + '</div>' + tideSunLine(td.sun) + note;
+    }
+    if (td.noSea || !td.extrema.length) {
+      var msg = td.noSea ? '이 위치의 만조·간조 예보가 없어요 (음력 물때만 표시)' : '이 날짜는 뚜렷한 만조·간조가 없어요';
+      return head + '<div class="tide-long">' + escHtml(msg) + '</div>' + tideSunLine(td.sun) + note;
+    }
+    var chips = '';
+    for (var i = 0; i < td.extrema.length; i++) {
+      var e = td.extrema[i];
+      chips += '<span class="tchip ' + e.type + '"><i class="tdot"></i>' + (e.type === 'high' ? '만조' : '간조') + ' <b>' + escHtml(e.hhmm) + '</b></span>';
+    }
+    var flowHtml = '';
+    if (td.flow) {
+      var f = td.flow;
+      var nextTxt = '';
+      if (f.next) {
+        var dayTag = (f.next.date !== td.date) ? '내일 ' : '';
+        nextTxt = '<span class="tflow-next">' + escHtml('다음 ' + dayTag + (f.next.type === 'high' ? '만조' : '간조') + ' ' + f.next.hhmm + ' · ' + fmtDur(f.untilMin) + ' 후') + '</span>';
+      }
+      flowHtml = '<div class="tide-flow"><span class="tflow ' + (f.rising ? 'rising' : 'falling') + '">' + (f.rising ? '🔼' : '🔽') + ' ' + f.label + '</span>' + nextTxt + '</div>';
+    }
+    return head +
+      '<div class="tide-chips">' + chips + '</div>' +
+      (td.spark ? '<div class="tide-sparkwrap">' + td.spark + '</div>' : '') +
+      flowHtml + tideSunLine(td.sun) + note;
+  }
+  function setTideCard(td) {
+    if (!shTide) return;
+    if (!td) { shTide.hidden = true; shTide.innerHTML = ''; shTide.className = 'tide-card'; return; }
+    shTide.hidden = false;
+    shTide.className = 'tide-card' + (td.long || td.noSea ? ' long' : '');
+    shTide.innerHTML = tideCardHTML(td);
+  }
+
   function accSum(arr, hour) {
     if (!arr || !arr.length) return NaN;
     var s = 0, n = 0, end = Math.min(arr.length - 1, hour + 23);
@@ -572,7 +995,16 @@
       get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
       get viewCacheSize() { return viewCache.size; },
       get particleCount() { return particles.length; },
-      diveEvaluate: diveEvaluate
+      diveEvaluate: diveEvaluate,
+      tideEvaluate: tideEvaluate,
+      extractTideExtrema: extractTideExtrema,
+      lunarDateFor: lunarDateFor,
+      koreanTideName: koreanTideName,
+      khoaStationFor: khoaStationFor,
+      parseKhoaTide: parseKhoaTide,
+      hasKhoaKey: function () { return !!getKhoaKey(); },
+      khoaCacheSize: function () { return khoaCache.size; },
+      openCoordDetail: openCoordDetail
     };
   }
 
@@ -661,7 +1093,7 @@
     var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
     var lo = coords.map(function (c) { return c.lon.toFixed(4); }).join(',');
     var el = coords.map(function () { return '10'; }).join(',');
-    return 'https://api.open-meteo.com/v1/forecast?latitude=' + la + '&longitude=' + lo + '&hourly=' + FC_HOURLY + '&forecast_days=14&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=' + el;
+    return 'https://api.open-meteo.com/v1/forecast?latitude=' + la + '&longitude=' + lo + '&hourly=' + FC_HOURLY + '&daily=' + FC_DAILY + '&forecast_days=14&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=' + el;
   }
   function marineUrl(coords) {
     var la = coords.map(function (c) { return c.lat.toFixed(4); }).join(',');
@@ -723,7 +1155,7 @@
     for (var i = 0; i < arr.length; i++) { var v = arr[i]; o[i] = (v == null) ? NaN : +v; }
     return o;
   }
-  function newFcPoint(h) {
+  function newFcPoint(h, daily) {
     var wc = new Uint8Array(0);
     if (h.weather_code) { wc = new Uint8Array(h.weather_code.length); for (var i = 0; i < wc.length; i++) { var v = h.weather_code[i]; wc[i] = (v == null) ? 255 : v; } }
     return {
@@ -731,14 +1163,16 @@
       t2: toF32(h.temperature_2m), pr: toF32(h.precipitation), pp: toF32(h.precipitation_probability), wc: wc,
       cc: toF32(h.cloud_cover), msl: toF32(h.pressure_msl),
       ws850: toF32(h.wind_speed_850hPa), wd850: toF32(h.wind_direction_850hPa),
-      ws500: toF32(h.wind_speed_500hPa), wd500: toF32(h.wind_direction_500hPa)
+      ws500: toF32(h.wind_speed_500hPa), wd500: toF32(h.wind_direction_500hPa),
+      sr: (daily && daily.sunrise && daily.sunrise.length) ? daily.sunrise.slice() : null,
+      ss: (daily && daily.sunset && daily.sunset.length) ? daily.sunset.slice() : null
     };
   }
   function newMaPoint(h) {
     return {
       wh: toF32(h.wave_height), wdir: toF32(h.wave_direction), wp: toF32(h.wave_period),
       sh: toF32(h.swell_wave_height), sdir: toF32(h.swell_wave_direction), sp: toF32(h.swell_wave_period),
-      sst: toF32(h.sea_surface_temperature)
+      sst: toF32(h.sea_surface_temperature), sl: toF32(h.sea_level_height_msl)
     };
   }
   function newAqPoint(h) { return { pm10: toF32(h.pm10), pm25: toF32(h.pm2_5) }; }
@@ -874,7 +1308,7 @@
     if (fcList.length !== coords.length) throw new Error('예보 응답 개수가 맞지 않습니다 (' + fcList.length + '/' + coords.length + ')');
     if (!fcList[0] || !fcList[0].hourly || !fcList[0].hourly.time) throw new Error('예보 응답 형식이 올바르지 않습니다');
     var times = fcList[0].hourly.time;
-    var fcPoints = fcList.map(function (p) { return newFcPoint(p.hourly || {}); });
+    var fcPoints = fcList.map(function (p) { return newFcPoint(p.hourly || {}, p.daily || null); });
     var ma = null;
     if (maRaw) {
       var maList = Array.isArray(maRaw) ? maRaw : [maRaw];
@@ -1019,13 +1453,19 @@
   /* =========================================================
    *  15–30일 앙상블 (IndexedDB 캐시, 3시간 TTL)
    * ========================================================= */
-  function ensCacheKeyFor(d) { return 'ens720:' + d.times[0] + ':' + d.viewSig; }
+  /* IndexedDB 캐시 v2: 구조 변경(해수면·일출일몰 추가)으로 구버전 캐시를 버리고 새 저장소를 쓴다. */
+  var IDB_NAME = 'jeju-wind', IDB_VER = 2, IDB_STORE = 'ens2';
+  function ensCacheKeyFor(d) { return 'ens720:v2:' + d.times[0] + ':' + d.viewSig; }
 
   function idbOpen() {
     return new Promise(function (resolve, reject) {
       if (!window.indexedDB) { reject(new Error('no indexedDB')); return; }
-      var rq = indexedDB.open('jeju-wind', 1);
-      rq.onupgradeneeded = function () { if (!rq.result.objectStoreNames.contains('ens')) rq.result.createObjectStore('ens'); };
+      var rq = indexedDB.open(IDB_NAME, IDB_VER);
+      rq.onupgradeneeded = function () {
+        var db = rq.result;
+        try { if (db.objectStoreNames.contains('ens')) db.deleteObjectStore('ens'); } catch (e) {}
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
       rq.onsuccess = function () { resolve(rq.result); };
       rq.onerror = function () { reject(rq.error || new Error('idb error')); };
     });
@@ -1033,8 +1473,8 @@
   function idbGet(key) {
     return idbOpen().then(function (db) {
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction('ens', 'readonly');
-        var rq = tx.objectStore('ens').get(key);
+        var tx = db.transaction(IDB_STORE, 'readonly');
+        var rq = tx.objectStore(IDB_STORE).get(key);
         rq.onsuccess = function () { resolve(rq.result || null); db.close(); };
         rq.onerror = function () { reject(rq.error); db.close(); };
       });
@@ -1043,8 +1483,8 @@
   function idbSet(key, val) {
     return idbOpen().then(function (db) {
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction('ens', 'readwrite');
-        tx.objectStore('ens').put(val, key);
+        var tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(val, key);
         tx.oncomplete = function () { resolve(true); db.close(); };
         tx.onerror = function () { reject(tx.error); db.close(); };
       });
@@ -1079,6 +1519,7 @@
     function useCache() {
       return idbGet(key).then(function (c) {
         if (data !== curData || !c) return false;
+        if (c.ver !== IDB_VER) return false;
         if (c.start !== start || !c.times || c.times.length < 720 || !c.points || c.points.length !== wantPts) return false;
         if (!force && (Date.now() - c.stamp) > 3 * 3600 * 1000) return false;
         mergeEnsemble({ times: c.times, packed: c.points });
@@ -1095,7 +1536,7 @@
         var list = Array.isArray(raw) ? raw : [raw];
         if (list.length !== c2.length) throw new Error('앙상블 응답 개수가 맞지 않습니다 (' + list.length + '/' + c2.length + ')');
         var norm = extractEnsemble(list);
-        idbSet(key, { stamp: Date.now(), start: start, times: norm.times, points: norm.packed }).catch(function () {});
+        idbSet(key, { ver: IDB_VER, stamp: Date.now(), start: start, times: norm.times, points: norm.packed }).catch(function () {});
         mergeEnsemble(norm);
         return true;
       });
@@ -1151,6 +1592,8 @@
         var d = ep.pr[m]; if (d === d) np.pr[h3] = d;
       }
       np.wc = nwc;
+      np.sr = p.sr || null;
+      np.ss = p.ss || null;
       pts[i] = np;
     }
     data.times = newTimes;
@@ -2248,6 +2691,7 @@
   function openDrawer() {
     if (!drawer) return;
     updateDrawerUI();
+    updateKhoaUI();
     drawer.classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
     drawerBackdrop.hidden = false;
@@ -2308,7 +2752,7 @@
   function detailTimes(d) { return d.placeId ? data.times : (d.times || data.times); }
 
   var DETAIL_FC_KEYS = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
-  var DETAIL_MA_KEYS = ['wh', 'wdir', 'wp', 'sh', 'sdir', 'sp', 'sst'];
+  var DETAIL_MA_KEYS = ['wh', 'wdir', 'wp', 'sh', 'sdir', 'sp', 'sst', 'sl'];
 
   function gridWeightsFor(lat, lon) {
     if (!data || !data.gridLats || !data.gridLons || !data.points || !data.points.length) return null;
@@ -2356,6 +2800,8 @@
     var np = data.points[nearIdx];
     if (np && np.wc) { var lim = Math.min(N, np.wc.length); for (h = 0; h < lim; h++) wc[h] = np.wc[h]; }
     fc.wc = wc;
+    fc.sr = (np && np.sr) ? np.sr : null;
+    fc.ss = (np && np.ss) ? np.ss : null;
 
     var ma = null;
     if (data.ma && data.ma.times && data.ma.points && data.ma.points.length) {
@@ -2396,6 +2842,8 @@
       else if (baseFc.wc && j < baseFc.wc.length) wc[j] = baseFc.wc[j];
     }
     out.wc = wc;
+    out.sr = (pointFc.sr && pointFc.sr.length) ? pointFc.sr : (baseFc.sr || null);
+    out.ss = (pointFc.ss && pointFc.ss.length) ? pointFc.ss : (baseFc.ss || null);
     return out;
   }
   function mergePointMa(baseMa, pointMa) {
@@ -2434,6 +2882,8 @@
     var wc = new Uint8Array(N); wc.fill(255);
     if (fc.wc) for (var j = 0; j < Math.min(N, fc.wc.length); j++) wc[j] = fc.wc[j];
     out.wc = wc;
+    out.sr = fc.sr || null;
+    out.ss = fc.ss || null;
     return out;
   }
 
@@ -2582,12 +3032,12 @@
       for (var t = 0; t < N; t++) { var j = idx.get(times[t]); if (j !== undefined && arr[j] != null) o[t] = +arr[j]; }
       return o;
     }
-    return { wh: al(h.wave_height), wdir: al(h.wave_direction), wp: al(h.wave_period), sh: al(h.swell_wave_height), sdir: al(h.swell_wave_direction), sp: al(h.swell_wave_period), sst: al(h.sea_surface_temperature) };
+    return { wh: al(h.wave_height), wdir: al(h.wave_direction), wp: al(h.wave_period), sh: al(h.swell_wave_height), sdir: al(h.swell_wave_direction), sp: al(h.swell_wave_period), sst: al(h.sea_surface_temperature), sl: al(h.sea_level_height_msl) };
   }
   /* Single-point forecast + marine only (no ensemble here), allSettled so marine 429 cannot kill forecast. */
   function fetchPoint(lat, lon, signal) {
     var latS = lat.toFixed(4), lonS = lon.toFixed(4);
-    var fUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + FC_HOURLY + '&forecast_days=14&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
+    var fUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + FC_HOURLY + '&daily=' + FC_DAILY + '&forecast_days=14&timezone=Asia%2FSeoul&wind_speed_unit=ms&elevation=10';
     var mUrl = 'https://marine-api.open-meteo.com/v1/marine?latitude=' + latS + '&longitude=' + lonS + '&hourly=' + MA_HOURLY + '&forecast_days=10&timezone=Asia%2FSeoul';
     var fReq = fetchJson(fUrl, 25000, signal);
     var mReq = fetchJson(mUrl, 25000, signal);
@@ -2601,6 +3051,7 @@
       }
       var target = (data && data.times) ? data.times.slice() : f.hourly.time.slice();
       var fc = alignFcTo(f.hourly, target);
+      if (f.daily) { fc.sr = f.daily.sunrise || null; fc.ss = f.daily.sunset || null; }
       var ma = null;
       if (m && m.hourly && m.hourly.time && data && data.ma) ma = alignMaTo(m.hourly, data.ma.times);
       return { fc: fc, ma: ma, times: target };
@@ -2625,15 +3076,15 @@
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
 
     if (d.loading) {
-      setDiveCard(null);
+      setDiveCard(null); setTideCard(null);
       shNow.innerHTML = ''; shHint.textContent = '';
-      shList.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
+      shRows.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
       return;
     }
     if (d.error) {
-      setDiveCard(null);
+      setDiveCard(null); setTideCard(null);
       shNow.innerHTML = ''; shHint.textContent = '';
-      shList.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
+      shRows.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
       return;
     }
 
@@ -2657,6 +3108,22 @@
 
     /* 🤿 다이빙 적합도 카드 (상세 상단) */
     setDiveCard(diveEvaluate(fc, maAll, times, hour, { placeId: d.placeId, lat: d.lat, lon: d.lon }), tStr);
+    /* 🌊 물때 · 만조·간조 & 일출·일몰 카드 (다이빙 적합도 바로 아래) */
+    var tideTd = tideEvaluate(fc, maAll, times, hour, tStr);
+    if (tideTd && !tideTd.long) {
+      var khoaSt = khoaStationFor(d.lat, d.lon);
+      if (khoaSt && getKhoaKey()) {
+        var kck = khoaCacheKey(khoaSt, tideTd.date);
+        var khit = khoaCache.get(kck);
+        var kfresh = khit && (Date.now() - khit.stamp <= KHOA_TTL);
+        if (kfresh) {
+          if (khit.status === 'ok') applyKhoaToTide(tideTd, khit, tStr);
+        } else {
+          fetchKhoaTide(khoaSt, tideTd.date, function () { khoaMaybeRender(); });
+        }
+      }
+    }
+    setTideCard(tideTd);
 
     var w = windParts(wnd.sp), g = windParts(wg);
     var wmo = wmoInfo(wc);
@@ -2681,10 +3148,10 @@
       var rows = '';
       var end = Math.min(times.length - 1, hour + 23);
       for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour, times);
-      shList.innerHTML = rows;
+      shRows.innerHTML = rows;
     } else {
       shHint.textContent = Math.round(times.length / 24) + '일 · 일별 최대값';
-      shList.innerHTML = dailyHTML(fc, maAll, times);
+      shRows.innerHTML = dailyHTML(fc, maAll, times);
     }
     if (fresh) shList.scrollTop = 0; else shList.scrollTop = scrollTop;
   }
@@ -2990,6 +3457,25 @@
       scheduleIsobar();
     });
 
+    /* 🏛️ 국립해양조사원 공식 물때 키 (이 폰 localStorage에만 저장) */
+    function applyKhoaKeyFromInput() {
+      var v = khoaKeyInput ? khoaKeyInput.value.trim() : '';
+      if (!v) { toast('공공데이터포털 인증키를 입력해 주세요.', 2200); return; }
+      saveKhoaKey(v);
+      toast('국립해양조사원 공식 물때 키를 이 폰에 저장했어요.', 2400);
+      if (state.detail && !state.detail.loading && !state.detail.error) renderDetail(false);
+    }
+    if (khoaSaveBtn) khoaSaveBtn.addEventListener('click', applyKhoaKeyFromInput);
+    if (khoaKeyInput) khoaKeyInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); applyKhoaKeyFromInput(); }
+    });
+    if (khoaClearBtn) khoaClearBtn.addEventListener('click', function () {
+      if (!getKhoaKey()) { toast('저장된 공식 물때 키가 없어요.', 1800); return; }
+      saveKhoaKey('');
+      toast('저장된 공식 물때 키를 삭제했어요. 무료 모델로 표시합니다.', 2400);
+      if (state.detail && !state.detail.loading && !state.detail.error) renderDetail(false);
+    });
+
     /* search + favorites */
     searchBtn.addEventListener('click', openSearch);
     searchClose.addEventListener('click', closeSearch);
@@ -3057,7 +3543,7 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shTide = $('shTide');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
     timeMain = $('timeMain'); timeSub = $('timeSub'); dockNow = $('dockNow');
     hourSlider = $('hourSlider'); dayPills = $('dayPills'); playBtn = $('playBtn');
@@ -3072,7 +3558,10 @@
     searchModal = $('searchModal'); searchInput = $('searchInput'); searchClose = $('searchClose');
     searchResults = $('searchResults'); searchStatus = $('searchStatus'); favList = $('favList');
     searchBtn = $('searchBtn'); menuBtn = $('menuBtn');
+    khoaStatus = $('khoaStatus'); khoaKeyInput = $('khoaKeyInput'); khoaSaveBtn = $('khoaSaveBtn'); khoaClearBtn = $('khoaClearBtn');
 
+    consumeKhoaHash();
+    updateKhoaUI();
     initMap();
     buildDrawerChips();
     bindUI();

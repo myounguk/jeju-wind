@@ -507,7 +507,8 @@ button:active { transform: scale(0.97); }
   font-weight: 700;
 }
 .sh-hint { margin-left: auto; font-size: 10px; color: #7f98b3; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sh-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; padding-bottom: 4px; }
+.sh-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; padding-bottom: 0; }
+.sh-rows { padding-bottom: 4px; }
 .sh-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 10px; color: #a9c1d9; font-size: 12.5px; }
 .sh-loading .spinner { width: 24px; height: 24px; border-width: 3px; }
 .sh-error { padding: 20px 10px; text-align: center; color: #ffb4b4; font-size: 12.5px; }
@@ -720,6 +721,29 @@ button:active { transform: scale(0.97); }
 .dswitch input:checked + i::after { transform: translateX(18px); }
 .dfoot { font-size: 10px; color: #7f98b3; padding: 12px 2px 4px; line-height: 1.55; }
 
+/* ---------- 🏛️ KHOA official tide key (drawer) ---------- */
+.khoa-row { display: flex; gap: 5px; align-items: center; }
+.khoa-input {
+  flex: 1 1 auto; min-width: 0; height: 34px;
+  padding: 0 9px; border-radius: 10px;
+  background: rgba(8, 14, 26, 0.78);
+  border: 1px solid rgba(125, 195, 255, 0.2);
+  color: #eaf4ff; font-size: 12px; font-family: inherit; outline: none;
+}
+.khoa-input::placeholder { color: #7f98b3; font-size: 11px; }
+.khoa-input:focus { border-color: rgba(56, 213, 255, 0.6); }
+.khoa-btn {
+  flex: 0 0 auto; height: 34px; padding: 0 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(140, 200, 255, 0.18);
+  color: #cfe1f3; font-size: 11.5px; font-weight: 700; white-space: nowrap;
+}
+.khoa-btn.primary { background: linear-gradient(135deg, #1fb6ff, #3f7dfd); border-color: rgba(160, 230, 255, 0.5); color: #fff; }
+.khoa-btn:disabled { opacity: 0.4; }
+.khoa-status { margin-top: 6px; font-size: 11px; font-weight: 700; color: #9db6cf; }
+.khoa-status.on { color: #8ff0c8; }
+.khoa-hint { margin-top: 4px; font-size: 9.5px; color: #8aa3bd; line-height: 1.45; }
+
 /* ---------- Search modal ---------- */
 .search-modal {
   position: fixed; inset: 0; z-index: 1500;
@@ -785,26 +809,29 @@ button:active { transform: scale(0.97); }
 /* ---------- 🤿 Dive Index (스쿠버 다이빙 적합도) ---------- */
 .dive-card {
   flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 5;
   margin: 8px 0 2px;
   padding: 8px 11px 7px;
   border-radius: 14px;
   border: 1px solid var(--line2);
-  background: rgba(255, 255, 255, 0.045);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.03)), #0d1829;
   color: var(--text);
 }
 .dive-card.lv-good {
   border-color: rgba(52, 211, 153, 0.55);
-  background: linear-gradient(135deg, rgba(52, 211, 153, 0.20), rgba(12, 52, 40, 0.34) 62%, rgba(255, 255, 255, 0.035));
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.20), rgba(12, 52, 40, 0.34) 62%, rgba(255, 255, 255, 0.035)), #0d1829;
   box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.12);
 }
 .dive-card.lv-mid {
   border-color: rgba(251, 191, 36, 0.55);
-  background: linear-gradient(135deg, rgba(251, 191, 36, 0.20), rgba(62, 44, 8, 0.34) 62%, rgba(255, 255, 255, 0.035));
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.20), rgba(62, 44, 8, 0.34) 62%, rgba(255, 255, 255, 0.035)), #0d1829;
   box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.12);
 }
 .dive-card.lv-bad {
   border-color: rgba(251, 113, 133, 0.60);
-  background: linear-gradient(135deg, rgba(251, 113, 133, 0.22), rgba(66, 16, 26, 0.36) 62%, rgba(255, 255, 255, 0.035));
+  background: linear-gradient(135deg, rgba(251, 113, 133, 0.22), rgba(66, 16, 26, 0.36) 62%, rgba(255, 255, 255, 0.035)), #0d1829;
   box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.12);
 }
 .dive-top { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; }
@@ -841,6 +868,76 @@ button:active { transform: scale(0.97); }
 .daux-row b { color: #fff; font-weight: 700; }
 .dive-safety { margin-top: 5px; font-size: 9.5px; color: #8aa3bd; line-height: 1.45; }
 .dive-sec { padding-top: 2px; }
+
+/* ---------- 🌊 Tide (물때 · 만조·간조 & 일출·일몰) ---------- */
+.tide-card {
+  flex: 0 0 auto;
+  margin: 6px 0 2px;
+  padding: 7px 11px 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(120, 190, 255, 0.24);
+  background: linear-gradient(135deg, rgba(56, 150, 255, 0.13), rgba(9, 30, 58, 0.35) 60%, rgba(255, 255, 255, 0.03));
+  color: var(--text);
+  overflow: hidden;
+}
+.tide-card.long { background: rgba(255, 255, 255, 0.035); }
+.tide-top { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
+.tide-title { font-size: 11.5px; font-weight: 800; color: #d7ecff; letter-spacing: 0.01em; white-space: nowrap; }
+.tide-lunar {
+  margin-left: auto;
+  display: inline-flex; align-items: center;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; line-height: 1.25; white-space: nowrap;
+  background: rgba(7, 14, 26, 0.55); border: 1px solid rgba(150, 205, 255, 0.28); color: #cfe6ff;
+  font-variant-numeric: tabular-nums;
+}
+.tide-lunar.dim { color: #8fa8c4; border-color: rgba(150, 205, 255, 0.14); }
+.tide-src {
+  display: inline-flex; align-items: center;
+  padding: 2px 7px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 800; line-height: 1.25; white-space: nowrap;
+  background: rgba(255, 196, 84, 0.14); border: 1px solid rgba(255, 196, 84, 0.45); color: #ffe1a8;
+}
+.tide-src + .tide-lunar { margin-left: 0; }
+.tide-chips { display: flex; gap: 4px; margin-top: 5px; }
+.tchip {
+  flex: 1 1 0; min-width: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  height: 23px; padding: 0 4px; border-radius: 8px;
+  background: rgba(7, 14, 26, 0.45); border: 1px solid rgba(150, 205, 255, 0.14);
+  font-size: 10px; color: #b9cfe4; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tchip b { font-weight: 800; color: #fff; font-size: 10.5px; }
+.tchip .tdot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: #9fb8d1; }
+.tchip.high { border-color: rgba(255, 154, 61, 0.42); }
+.tchip.high .tdot { background: #ff9a3d; box-shadow: 0 0 6px rgba(255, 154, 61, 0.85); }
+.tchip.high b { color: #ffd9b0; }
+.tchip.low { border-color: rgba(77, 163, 255, 0.42); }
+.tchip.low .tdot { background: #4da3ff; box-shadow: 0 0 6px rgba(77, 163, 255, 0.85); }
+.tchip.low b { color: #c4e2ff; }
+.tide-sparkwrap { margin-top: 4px; }
+.tide-spark { display: block; width: 100%; height: 36px; }
+.tide-spark .ts-area { fill: rgba(56, 213, 255, 0.10); }
+.tide-spark .ts-line { fill: none; stroke: #7fe3ff; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.tide-spark .ts-dot.high { fill: #ff9a3d; stroke: rgba(7, 14, 26, 0.85); stroke-width: 1; }
+.tide-spark .ts-dot.low { fill: #4da3ff; stroke: rgba(7, 14, 26, 0.85); stroke-width: 1; }
+.tide-spark .ts-now { stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.3; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.tide-flow { display: flex; align-items: center; gap: 6px; margin-top: 3px; flex-wrap: wrap; }
+.tflow {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 800; line-height: 1.35; white-space: nowrap;
+}
+.tflow.rising { background: rgba(255, 154, 61, 0.16); border: 1px solid rgba(255, 154, 61, 0.46); color: #ffd9b0; }
+.tflow.falling { background: rgba(77, 163, 255, 0.16); border: 1px solid rgba(77, 163, 255, 0.46); color: #c4e2ff; }
+.tflow-next { font-size: 10px; color: #a9c1d9; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tide-sun { margin-top: 3px; font-size: 11px; color: #cfe1f2; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tide-long {
+  margin-top: 5px; padding: 5px 8px; border-radius: 8px;
+  background: rgba(255, 189, 74, 0.12); border: 1px solid rgba(255, 189, 74, 0.34);
+  color: #ffd58a; font-size: 10.5px; font-weight: 700; line-height: 1.4;
+}
+.tide-note { margin-top: 4px; font-size: 9px; color: #8aa3bd; line-height: 1.4; }
 .dtitle-sub { font-size: 10px; font-weight: 500; color: #8fa8c4; margin-left: 4px; }
 .dive-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .ditem {
