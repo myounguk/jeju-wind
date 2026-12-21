@@ -95,26 +95,26 @@ button:active { transform: scale(0.97); }
   pointer-events: none;
 }
 #topbar > * { pointer-events: auto; }
-.top-actions { display: flex; gap: 5px; flex: 0 0 auto; align-items: center; }
+.top-actions { display: flex; gap: 4px; flex: 0 0 auto; align-items: center; }
 .brand {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  max-width: calc(100vw - 184px);
+  max-width: calc(100vw - 174px);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 13px;
-  padding: 4px 10px 4px 5px;
+  padding: 4px 8px 4px 4px;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
 }
 .logo {
-  width: 30px; height: 30px;
+  width: 28px; height: 28px;
   flex: 0 0 auto;
   display: grid; place-items: center;
-  font-size: 17px;
+  font-size: 16px;
   border-radius: 9px;
   background: linear-gradient(135deg, rgba(56, 213, 255, 0.28), rgba(63, 125, 253, 0.28));
   border: 1px solid rgba(125, 210, 255, 0.25);
@@ -137,9 +137,9 @@ button:active { transform: scale(0.97); }
   transition: background 0.15s, transform 0.15s;
 }
 .icon-btn:hover { background: rgba(22, 36, 58, 0.9); }
-/* 375px 모바일 상단 바: 🔍 ☰ ☀️ ⟳ 4버튼 + 타이틀 카드가 겹치지 않도록 컴팩트 사이즈 */
-#topbar .icon-btn { width: 36px; height: 36px; border-radius: 11px; font-size: 16px; }
-#btnTheme { font-size: 16px; line-height: 1; padding: 0; }
+/* 375px 모바일 상단 바: 🔍 ☰ ☀️ ⟳ 4버튼 + 타이틀 카드(부제 '14일 336시간 · 중장기 … · 파도 10일'까지)가 겹치거나 잘리지 않도록 컴팩트 사이즈 */
+#topbar .icon-btn { width: 34px; height: 34px; border-radius: 11px; font-size: 15.5px; }
+#btnTheme { font-size: 15.5px; line-height: 1; padding: 0; }
 #refreshBtn.spinning { animation: spin 0.9s linear infinite; }
 
 /* ---------- Layer controls ---------- */
@@ -1036,6 +1036,7 @@ button:active { transform: scale(0.97); }
 @media (min-width: 760px) {
   #topbar { padding-left: 16px; padding-right: 16px; gap: 8px; }
   #topbar .icon-btn { width: 38px; height: 38px; font-size: 17px; border-radius: 12px; }
+  #btnTheme { font-size: 17px; }
   .top-actions { gap: 6px; }
   .bt h1 { font-size: 17px; }
   .brand { max-width: none; padding: 5px 12px 5px 6px; gap: 8px; }
@@ -1083,7 +1084,7 @@ button:active { transform: scale(0.97); }
   .now-grid { gap: 4px; }
   .ncard .nv { font-size: 13.5px; }
   #topbar { gap: 5px; padding-left: 8px; padding-right: 8px; }
-  .brand { max-width: calc(100vw - 172px); padding: 4px 8px 4px 4px; gap: 6px; }
+  .brand { max-width: calc(100vw - 170px); padding: 4px 8px 4px 4px; gap: 6px; }
   .logo { width: 28px; height: 28px; font-size: 16px; }
   .bt h1 { font-size: 14px; }
   #brandSub { font-size: 9px; }
