@@ -3483,15 +3483,22 @@
     composeTimeSub(null);
   }
 
+  function updateSubRowFade() {
+    if (!subRow) return;
+    var over = subRow.scrollWidth > subRow.clientWidth + 1;
+    subRow.classList.toggle('is-scroll', over);
+  }
   function buildSubChips() {
-    if (state.radarOn) { subRow.innerHTML = ''; unitToggle.classList.add('hide'); return; }
+    if (state.radarOn) { subRow.innerHTML = ''; unitToggle.classList.add('hide'); updateSubRowFade(); return; }
     var layer = VARS[state.varKey].layer;
     var subs = LAYER_SUBS[layer];
     var html = '';
     for (var i = 0; i < subs.length; i++) html += '<button class="subchip' + (subs[i] === state.varKey ? ' active' : '') + '" data-var="' + subs[i] + '">' + VARS[subs[i]].chip + '</button>';
     subRow.innerHTML = html;
+    subRow.scrollLeft = 0;
     unitToggle.classList.toggle('hide', layer !== 'wind');
     updateLayoutVars();
+    updateSubRowFade();
   }
   function updateLayerChips() {
     var layer = state.radarOn ? 'radar' : VARS[state.varKey].layer;
@@ -4355,6 +4362,7 @@
     var root = document.documentElement;
     if (dockEl) root.style.setProperty('--dock-h', Math.round(dockEl.offsetHeight) + 'px');
     if (layerWrap) root.style.setProperty('--top-h', Math.round(layerWrap.getBoundingClientRect().bottom + 4) + 'px');
+    updateSubRowFade();
   }
 
   /* =========================================================
