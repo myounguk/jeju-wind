@@ -489,6 +489,75 @@ button:active { transform: scale(0.97); }
 .ncard .nv .arr { display: inline-block; font-size: 10px; color: #7fe3ff; margin-left: 1px; }
 .ncard .ns { font-size: 9.5px; color: #88a1bb; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheet-tabs { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex: 0 0 auto; }
+/* ---------- Detail sheet 3-tab layout (다이빙 · 물때 · 예보) ---------- */
+.dtabs {
+  display: flex; gap: 4px; margin: 9px 0 2px; padding: 4px;
+  border-radius: 14px; background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(140, 200, 255, 0.16); flex: 0 0 auto;
+}
+.dtab {
+  flex: 1 1 0; height: 40px; border-radius: 10px;
+  font-size: 14px; font-weight: 700; color: #a9c1d9;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  white-space: nowrap; letter-spacing: -0.01em;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.dtab.active {
+  background: linear-gradient(135deg, rgba(56, 213, 255, 0.28), rgba(63, 125, 253, 0.22));
+  color: #f2fcff; box-shadow: inset 0 0 0 1px rgba(56, 213, 255, 0.55);
+}
+.dtab:active { transform: scale(0.98); }
+.sh-panel { display: flex; flex-direction: column; min-height: 0; }
+.sh-state { flex: 0 0 auto; }
+
+/* 다이빙 탭: 핵심 4개 수치 2×2 큰 카드 */
+.dive-key { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 6px; }
+.dk-card {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 12px 13px 11px; border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03)), #0d1829;
+  border: 1px solid rgba(140, 200, 255, 0.16);
+}
+.dk-card.wave { border-color: rgba(90, 170, 255, 0.32); }
+.dk-card.wind { border-color: rgba(120, 220, 255, 0.28); }
+.dk-card.sst { border-color: rgba(255, 190, 120, 0.28); }
+.dk-card .dk-label { font-size: 12.5px; font-weight: 700; color: #a9cbd9; letter-spacing: -0.01em; white-space: nowrap; }
+.dk-card .dk-val { font-size: 25px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dk-card .dk-val .u { font-size: 13px; font-weight: 600; color: #9fc3e2; margin-left: 2px; letter-spacing: 0; }
+.dk-card .dk-val .arr { display: inline-block; font-size: 13px; color: #7fe3ff; margin-left: 3px; }
+.dk-card .dk-sub { font-size: 11.5px; color: #93abc5; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 물때 탭: 여유 있는 크기와 여백 */
+.sh-panel-tide .tide-card { margin: 8px 0 4px; padding: 14px 15px 13px; border-radius: 16px; }
+.sh-panel-tide .tide-title { font-size: 14px; }
+.sh-panel-tide .tide-lunar { padding: 4px 11px; font-size: 12px; }
+.sh-panel-tide .tide-src { padding: 3px 9px; font-size: 11px; }
+.sh-panel-tide .tide-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.sh-panel-tide .tchip { height: 36px; border-radius: 11px; font-size: 13px; gap: 5px; }
+.sh-panel-tide .tchip b { font-size: 15.5px; }
+.sh-panel-tide .tchip .tdot { width: 8px; height: 8px; }
+.sh-panel-tide .tide-sparkwrap { margin-top: 10px; }
+.sh-panel-tide .tide-spark { height: 70px; }
+.sh-panel-tide .tide-flow { margin-top: 10px; gap: 8px; }
+.sh-panel-tide .tflow { font-size: 13.5px; padding: 4px 10px; }
+.sh-panel-tide .tflow-next { font-size: 12.5px; }
+.sh-panel-tide .tide-sun { margin-top: 10px; font-size: 13.5px; white-space: normal; }
+.sh-panel-tide .tide-long { margin-top: 8px; padding: 9px 11px; font-size: 13px; }
+.sh-panel-tide .tide-note { margin-top: 10px; font-size: 11px; line-height: 1.5; }
+
+/* 예보 탭: 2열 큰 수치 카드 + 시간별/일별 표 */.sh-panel-forecast .now-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 8px 0 9px; }
+.sh-panel-forecast .ncard { padding: 9px 11px 8px; border-radius: 13px; }
+.sh-panel-forecast .ncard .nl { font-size: 11.5px; }
+.sh-panel-forecast .ncard .nv { font-size: 20px; margin-top: 2px; }
+.sh-panel-forecast .ncard .nv span.u { font-size: 11.5px; }
+.sh-panel-forecast .ncard .ns { font-size: 11px; margin-top: 2px; }
+.sh-panel-forecast .sheet-tabs { margin: 2px 0 6px; }
+.sh-panel-forecast .stab { height: 34px; padding: 0 13px; font-size: 12.5px; }
+.sh-panel-forecast .sh-hint { font-size: 11px; }
+.sh-panel-forecast .hr { padding: 8px 6px; }
+.sh-panel-forecast .hr-time b { font-size: 13px; }
+.sh-panel-forecast .hr-main { font-size: 12px; }
+.sh-panel-forecast .hr-main .l2 { font-size: 11px; }
 .stab {
   height: 28px;
   padding: 0 11px;
@@ -809,12 +878,9 @@ button:active { transform: scale(0.97); }
 /* ---------- 🤿 Dive Index (스쿠버 다이빙 적합도) ---------- */
 .dive-card {
   flex: 0 0 auto;
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  margin: 8px 0 2px;
-  padding: 8px 11px 7px;
-  border-radius: 14px;
+  margin: 8px 0 8px;
+  padding: 13px 14px 12px;
+  border-radius: 16px;
   border: 1px solid var(--line2);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.03)), #0d1829;
   color: var(--text);
@@ -835,19 +901,20 @@ button:active { transform: scale(0.97); }
   box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.12);
 }
 .dive-top { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; }
-.dive-title { font-size: 11.5px; font-weight: 800; color: #d3e8fb; letter-spacing: 0.01em; white-space: nowrap; }
+.dive-title { font-size: 13.5px; font-weight: 800; color: #d3e8fb; letter-spacing: 0.01em; white-space: nowrap; }
 .dive-badge {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 9px 3px 7px; border-radius: 999px;
-  font-size: 12.5px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 12px 5px 9px; border-radius: 999px;
+  font-size: 15px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.25;
   background: rgba(7, 14, 26, 0.55); border: 1px solid rgba(255, 255, 255, 0.16); color: #fff;
   white-space: nowrap;
 }
 .dive-card.lv-good .dive-badge { border-color: rgba(52, 211, 153, 0.62); color: #b8ffe3; }
 .dive-card.lv-mid .dive-badge { border-color: rgba(251, 191, 36, 0.62); color: #ffe9ad; }
 .dive-card.lv-bad .dive-badge { border-color: rgba(251, 113, 133, 0.65); color: #ffd0d8; }
-.dive-when { margin-left: auto; font-size: 10px; color: #9db6cf; white-space: nowrap; }
-.dive-msg { margin-top: 4px; font-size: 13px; font-weight: 700; line-height: 1.4; letter-spacing: -0.01em; color: #f3fbff; }
+.dive-when { margin-left: auto; font-size: 11.5px; color: #9db6cf; white-space: nowrap; }
+.dive-msg { margin-top: 8px; font-size: 16.5px; font-weight: 700; line-height: 1.5; letter-spacing: -0.01em; color: #f3fbff; word-break: keep-all; }
+.dive-verdict { margin-top: 7px; display: flex; align-items: center; }
 .dive-metrics { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; }
 .dive-metrics.n4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dive-metrics.n2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 220px; }
@@ -859,14 +926,14 @@ button:active { transform: scale(0.97); }
 }
 .dchip2 b { color: #fff; font-weight: 800; }
 .dive-longnote {
-  margin-top: 5px; padding: 4px 8px; border-radius: 8px;
+  margin-top: 8px; padding: 7px 10px; border-radius: 10px;
   background: rgba(255, 189, 74, 0.13); border: 1px solid rgba(255, 189, 74, 0.36);
-  color: #ffd58a; font-size: 10.5px; font-weight: 700; line-height: 1.35;
+  color: #ffd58a; font-size: 12.5px; font-weight: 700; line-height: 1.45;
 }
-.dive-aux { margin-top: 5px; display: flex; flex-direction: column; gap: 1px; }
-.daux-row { font-size: 11px; color: #c8dbee; line-height: 1.4; }
+.dive-aux { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.daux-row { font-size: 13px; color: #c8dbee; line-height: 1.5; word-break: keep-all; }
 .daux-row b { color: #fff; font-weight: 700; }
-.dive-safety { margin-top: 5px; font-size: 9.5px; color: #8aa3bd; line-height: 1.45; }
+.dive-safety { margin-top: 8px; font-size: 10.5px; color: #8aa3bd; line-height: 1.5; }
 .dive-sec { padding-top: 2px; }
 
 /* ---------- 🌊 Tide (물때 · 만조·간조 & 일출·일몰) ---------- */
@@ -993,6 +1060,9 @@ button:active { transform: scale(0.97); }
   #sheet.open { transform: translateY(0); opacity: 1; }
   .now-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ncard .nv { font-size: 16px; }
+  .sh-panel-forecast .now-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sh-panel-forecast .ncard .nv { font-size: 20px; }
+  .sh-panel-tide .tide-chips { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .hr { grid-template-columns: 52px minmax(0, 1fr); }
   .leaflet-top.leaflet-right { top: calc(var(--top-h) + 2px); }
   .search-modal { padding-top: 84px; }
@@ -1023,7 +1093,7 @@ button:active { transform: scale(0.97); }
   border-radius: 50%; background: #fbbf24;
   border: 1.5px solid rgba(255, 255, 255, 0.92);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 5px rgba(0, 0, 0, 0.55);
-  pointer-events: auto; cursor: pointer;
+  pointer-events: auto; cursor: pointer; touch-action: manipulation;
 }
 .jw-divept.lv-beginner .dp-dot { background: #34d399; }
 .jw-divept.lv-mid .dp-dot { background: #fbbf24; }
@@ -1036,7 +1106,7 @@ button:active { transform: scale(0.97); }
   background: rgba(6, 13, 25, 0.84);
   border: 1px solid rgba(140, 205, 255, 0.28);
   color: #e8f6ff; font-size: 9.5px; font-weight: 700; line-height: 1.35; letter-spacing: -0.01em;
-  white-space: nowrap; pointer-events: auto; cursor: pointer;
+  white-space: nowrap; pointer-events: auto; cursor: pointer; touch-action: manipulation;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
 }

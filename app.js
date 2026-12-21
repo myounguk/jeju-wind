@@ -129,13 +129,14 @@
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
     divePtsOn: false, diveZone: 'all',
-    detail: null, sheetTab: 'hourly',
+    detail: null, sheetTab: 'hourly', detailTab: 'dive', _detailKey: null,
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
 
   function $(id) { return document.getElementById(id); }
   var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shRows, shHint, shClose, shFav;
-  var shDive, shTide, diveSec, diveList, diveSecNote, shMeta;
+  var shDive, shDiveKey, shTide, diveSec, diveList, diveSecNote, shMeta;
+  var shDtabs, shState, shPanelDive, shPanelTide, shPanelForecast;
   var divePtsBtn, divePtsSec, divePtsList, divePtsNote, diveZoneChips;
   var khoaStatus, khoaKeyInput, khoaSaveBtn, khoaClearBtn;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
@@ -233,6 +234,78 @@
     }
     return { n: ms.toFixed(1), u: 'm/s' };
   }
+
+  /* =========================================================
+   *  🏝️ 육지 vs 바다 판별
+   *  - 세부 다이빙 포인트(38곳)는 항상 바다
+   *  - 제주 본섬 안쪽(제주시·서귀포·한라산 등 육지)은 육지 (우도·마라도 같은 섬은 바다)
+   *  - 그 밖의 좌표는 Open-Meteo Marine API 해양 값(파고·너울·수온·해수면)이
+   *    모두 null이면 육지로 본다
+   * ========================================================= */
+  var JEJU_LAND_RING = (window.JEJU_GEO && window.JEJU_GEO.island && window.JEJU_GEO.island[0]) || null;
+  function pointInRing(lat, lon, ring) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var la1 = ring[i][0], lo1 = ring[i][1], la2 = ring[j][0], lo2 = ring[j][1];
+      if (((la1 > lat) !== (la2 > lat)) && (lon < (lo2 - lo1) * (lat - la1) / (la2 - la1) + lo1)) inside = !inside;
+    }
+    return inside;
+  }
+  function isJejuLand(lat, lon) {
+    return !!(JEJU_LAND_RING && lat === lat && lon === lon && pointInRing(lat, lon, JEJU_LAND_RING));
+  }
+  /* 해양 데이터 배열(파고·너울·수온·해수면)이 모두 null(NaN)이면 육지로 판단 */
+  function maCoreAllNull(ma) {
+    if (!ma) return false;
+    var keys = ['wh', 'sh', 'sst', 'sl'], seen = false;
+    for (var k = 0; k < keys.length; k++) {
+      var arr = ma[keys[k]];
+      if (!arr || !arr.length) continue;
+      seen = true;
+      for (var i = 0; i < arr.length; i++) { var v = arr[i]; if (v === v) return false; }
+    }
+    return seen;
+  }
+  /* Open-Meteo Marine 원본 hourly: wave_height·swell_wave_height·sea_surface_temperature·sea_level_height_msl 모두 null인지 */
+  function hourlyMarineAllNull(h) {
+    if (!h) return false;
+    var keys = ['wave_height', 'swell_wave_height', 'sea_surface_temperature', 'sea_level_height_msl'], seen = false;
+    for (var k = 0; k < keys.length; k++) {
+      var arr = h[keys[k]];
+      if (!arr || !arr.length) continue;
+      seen = true;
+      for (var i = 0; i < arr.length; i++) { if (arr[i] != null) return false; }
+    }
+    return seen;
+  }
+  /* 섬·해양 지점인지: 주요 도시(내륙)는 제외, 제주 본섬 육지는 제외, 해양 값이 모두 null이면 육지 */
+  function isSeaSpotPlace(place, maPoint) {
+    if (!place) return false;
+    if (place.kind === 'city') return false;
+    if (isJejuLand(place.lat, place.lon)) return false;
+    if (maPoint && maCoreAllNull(maPoint)) return false;
+    return true;
+  }
+  /* 현재 상세 위치가 육지인지 (세부 다이빙 포인트는 언제나 바다) */
+  function detailIsLand(d) {
+    if (!d) return false;
+    if (d.divePoint) return false;
+    if (isJejuLand(d.lat, d.lon)) return true;
+    if (d.placeId) {
+      var kind = null;
+      for (var i = 0; data && data.places && i < data.places.length; i++) {
+        var pp = data.places[i].place;
+        if (pp.id === d.placeId) { kind = pp.kind; break; }
+      }
+      if (kind === 'city') return true;
+      var ma = detailMa(d);
+      if (ma && maCoreAllNull(ma)) return true;
+      return false;
+    }
+    if (d.seaFlag === true) return false;
+    if (d.seaFlag === false) return true;
+    return false;
+  }
   function fmtVar(varKey, raw) {
     if (raw == null || isNaN(raw)) return { n: '–', u: '' };
     switch (varKey) {
@@ -297,6 +370,7 @@
     var sst = maOk && maAll.sst ? diveNum(maAll.sst[mi]) : NaN;
     var wdir = maOk && maAll.wdir ? diveNum(maAll.wdir[mi]) : NaN;
     var sdir = maOk && maAll.sdir ? diveNum(maAll.sdir[mi]) : NaN;
+    var sp = maOk && maAll.sp ? diveNum(maAll.sp[mi]) : NaN;
     var seaOk = (wh === wh) || (sh === sh);
     if (ws !== ws && wg !== wg && !seaOk) return null;
     var windOnly = !seaOk;
@@ -310,7 +384,7 @@
       var beyond = maLastT ? (t > maLastT) : (h >= 240);
       note = beyond ? '파도 예보 없음(10일 초과)' : '파도 자료 없음';
     }
-    var dv = { level: level, ws: ws, wd: wd, wg: wg, wh: wh, sh: sh, sst: sst, wdir: wdir, sdir: sdir, windOnly: windOnly, note: note, tIdx: h, t: t };
+    var dv = { level: level, ws: ws, wd: wd, wg: wg, wh: wh, sh: sh, sst: sst, wdir: wdir, sdir: sdir, sp: sp, windOnly: windOnly, note: note, tIdx: h, t: t };
     dv.suit = diveSuitTip(sst);
     dv.dirText = diveDirText(dv, ctx);
     return dv;
@@ -342,23 +416,12 @@
   }
   function diveCardHTML(dv, tStr) {
     var lv = DIVE_LV[dv.level];
-    var chips = [];
-    if (dv.wh === dv.wh) chips.push('<span class="dchip2">🌊 파고 <b>' + fmtOpt(dv.wh, 1, 'm') + '</b></span>');
-    if (dv.sh === dv.sh) chips.push('<span class="dchip2">🌊 너울 <b>' + fmtOpt(dv.sh, 1, 'm') + '</b></span>');
-    if (dv.ws === dv.ws) chips.push('<span class="dchip2">💨 바람 <b>' + fmtOpt(dv.ws, 1, 'm/s') + '</b></span>');
-    if (dv.wg === dv.wg) chips.push('<span class="dchip2">🌪️ 돌풍 <b>' + fmtOpt(dv.wg, 1, 'm/s') + '</b></span>');
-    var metricsCls = chips.length === 4 ? ' n4' : (chips.length === 2 ? ' n2' : '');
     var longNote = dv.windOnly ? '<div class="dive-longnote">⚠️ ' + escHtml(dv.note) + ' · 바람 기준으로 판정했어요</div>' : '';
-    var aux = '';
-    if (dv.sst === dv.sst) aux += '<div class="daux-row">🌡️ 수온 <b>' + dv.sst.toFixed(1) + '°C</b> · ' + escHtml(dv.suit) + '</div>';
-    else if (dv.windOnly) aux += '<div class="daux-row">🌡️ 수온 예보 없음</div>';
-    aux += '<div class="daux-row">🧭 ' + escHtml(dv.dirText) + '</div>';
     return '<div class="dive-top"><span class="dive-title">🤿 다이빙 적합도</span>' +
-      '<span class="dive-badge">' + lv.emoji + ' ' + lv.name + ' · ' + lv.tag + '</span>' +
       '<span class="dive-when">' + escHtml(fmtMDD(tStr) + ' ' + fmtHM(tStr)) + ' 기준</span></div>' +
-      '<div class="dive-msg">' + escHtml(lv.msg) + '</div>' +
-      (chips.length ? '<div class="dive-metrics' + metricsCls + '">' + chips.join('') + '</div>' : '') + longNote +
-      '<div class="dive-aux">' + aux + '</div>' +
+      '<div class="dive-verdict"><span class="dive-badge">' + lv.emoji + ' ' + lv.name + ' · ' + lv.tag + '</span></div>' +
+      '<div class="dive-msg">' + escHtml(lv.msg) + '</div>' + longNote +
+      '<div class="dive-aux"><div class="daux-row">🧭 ' + escHtml(dv.dirText) + '</div></div>' +
       '<div class="dive-safety">' + escHtml(DIVE_SAFETY) + '</div>';
   }
   function setDiveCard(dv, tStr) {
@@ -367,6 +430,31 @@
     shDive.hidden = false;
     shDive.className = 'dive-card lv-' + dv.level;
     shDive.innerHTML = diveCardHTML(dv, tStr);
+  }
+  /* 다이빙 탭 핵심 4개 수치(파고·너울·바람·수온) 2×2 큰 카드 */
+  function dkCardHTML(cls, label, num, unit, sub, arrowDeg) {
+    var arrow = (arrowDeg != null && isFinite(arrowDeg)) ? arrowHTML(arrowDeg) : '';
+    return '<div class="dk-card ' + cls + '"><div class="dk-label">' + label + '</div>' +
+      '<div class="dk-val">' + num + (unit ? '<span class="u">' + unit + '</span>' : '') + arrow + '</div>' +
+      '<div class="dk-sub">' + escHtml(sub || '') + '</div></div>';
+  }
+  function diveKeyHTML(dv) {
+    var hasWh = dv.wh === dv.wh, hasSh = dv.sh === dv.sh, hasWs = dv.ws === dv.ws, hasSst = dv.sst === dv.sst;
+    var wdir = (dv.wdir === dv.wdir) ? dv.wdir : dv.sdir;
+    var waveSub = hasWh ? ((wdir === wdir) ? dirName(wdir) + '에서 밀려와요' : '파향 확인 중') : (dv.windOnly ? '파도 예보 없음(10일 초과)' : '파도 자료 없음');
+    var swellSub = hasSh ? (((dv.sdir === dv.sdir) ? dirName(dv.sdir) + '에서' : '너울 방향 –') + ((dv.sp === dv.sp) ? ' · 주기 ' + Math.round(dv.sp) + '초' : '')) : (dv.windOnly ? '파도 예보 없음' : '너울 자료 없음');
+    var windSub = hasWs ? (((dv.wd === dv.wd) ? dirName(dv.wd) + '풍' : '풍향 –') + ((dv.wg === dv.wg) ? ' · 돌풍 ' + dv.wg.toFixed(1) + ' m/s' : '')) : '바람 자료 없음';
+    var sstSub = hasSst ? (dv.suit || '해수면 온도') : (dv.windOnly ? '10일 초과 예보 없음' : '수온 자료 없음');
+    return dkCardHTML('wave', '🌊 파고', hasWh ? dv.wh.toFixed(1) : '–', hasWh ? 'm' : '', waveSub, hasWh ? dv.wdir : null) +
+      dkCardHTML('wave', '🌊 너울', hasSh ? dv.sh.toFixed(1) : '–', hasSh ? 'm' : '', swellSub, hasSh ? dv.sdir : null) +
+      dkCardHTML('wind', '💨 바람', hasWs ? dv.ws.toFixed(1) : '–', hasWs ? 'm/s' : '', windSub, hasWs ? dv.wd : null) +
+      dkCardHTML('sst', '🌡️ 수온', hasSst ? dv.sst.toFixed(1) : '–', hasSst ? '°C' : '', sstSub, null);
+  }
+  function setDiveKey(dv) {
+    if (!shDiveKey) return;
+    if (!dv) { shDiveKey.hidden = true; shDiveKey.innerHTML = ''; return; }
+    shDiveKey.hidden = false;
+    shDiveKey.innerHTML = diveKeyHTML(dv);
   }
   function renderDiveList() {
     if (!diveSec || !diveList) return;
@@ -377,6 +465,7 @@
       if (!pl) continue;
       var fc = data.points[pl.pIdx];
       var ma = data.ma ? data.ma.points[pl.pIdx] : null;
+      if (!isSeaSpotPlace(pl.place, ma)) continue; /* 육지(제주시·서귀포 등)의 주요 지점은 물때·들물/날물을 다이빙 목록에서 뺀다 */
       var dv = diveEvaluate(fc, ma, data.times, state.hour, { placeId: pl.place.id, lat: pl.place.lat, lon: pl.place.lon });
       if (!dv) continue;
       shown++;
@@ -555,6 +644,42 @@
       var on = !!id && diveMarkers[i].dp.id === id;
       if (diveMarkers[i].el) diveMarkers[i].el.classList.toggle('active', on);
     }
+  }
+
+  /* 지금 세부 다이빙 포인트가 지도에 보이는 상태인가 (zoom>=12.5 또는 🤿 토글 ON) */
+  function divePointsShown() {
+    return !!(map && (state.divePtsOn || map.getZoom() >= DIVE_POINT_ZOOM));
+  }
+
+  /* 탭한 지점에서 가장 가까운 '보이는' 세부 다이빙 포인트(점 또는 이름표)를 화면 픽셀 거리로 찾는다.
+     지도 탭이 주요 지점(범섬 등)으로 넘어가기 전에 세부 포인트를 항상 우선 매칭하기 위한 것. */
+  function nearestDivePointAt(latlng, radiusPx) {
+    if (!map || !divePointsShown() || !diveMarkers.length) return null;
+    var p = map.latLngToContainerPoint(latlng);
+    var crect = map.getContainer().getBoundingClientRect();
+    var rad = (radiusPx == null) ? 24 : radiusPx;
+    var best = null, bestD = 1e9;
+    for (var i = 0; i < diveMarkers.length; i++) {
+      var dm = diveMarkers[i];
+      if (!dm || !dm.el) continue;
+      if (dm.el.classList.contains('hidden-dp')) continue;
+      if (getComputedStyle(dm.el).display === 'none') continue;
+      var c = map.latLngToContainerPoint([dm.dp.lat, dm.dp.lon]);
+      var dx0 = p.x - c.x, dy0 = p.y - c.y;
+      var d = Math.sqrt(dx0 * dx0 + dy0 * dy0);
+      if (dm.lab && !dm.el.classList.contains('hidden-dplab')) {
+        var lr = dm.lab.getBoundingClientRect();
+        if (lr.width > 0 && lr.height > 0) {
+          var x1 = lr.left - crect.left, y1 = lr.top - crect.top, x2 = lr.right - crect.left, y2 = lr.bottom - crect.top;
+          var dx = p.x < x1 ? x1 - p.x : (p.x > x2 ? p.x - x2 : 0);
+          var dy = p.y < y1 ? y1 - p.y : (p.y > y2 ? p.y - y2 : 0);
+          var dLab = Math.sqrt(dx * dx + dy * dy);
+          if (dLab < d) d = dLab;
+        }
+      }
+      if (d <= rad && d < bestD) { bestD = d; best = dm.dp; }
+    }
+    return best;
   }
 
   function renderDivePtsList() {
@@ -918,6 +1043,7 @@
   function khoaMaybeRender() {
     var d = state.detail;
     if (!d || d.loading || d.error) return;
+    if (detailIsLand(d)) return;
     var times = detailTimes(d);
     if (!times || !times.length) return;
     var hour = Math.min(state.hour, times.length - 1);
@@ -1111,7 +1237,7 @@
     map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
     map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
     map.createPane('isobarPane'); map.getPane('isobarPane').style.zIndex = 320; map.getPane('isobarPane').style.pointerEvents = 'none';
-    map.createPane('diveptPane'); map.getPane('diveptPane').style.zIndex = 460;
+    map.createPane('diveptPane'); map.getPane('diveptPane').style.zIndex = 640; /* 주요 지점 배지(markerPane 600)보다 항상 위 */
 
     /* Windy-style Outdoor detail map at zoom >= 12: free OpenStreetMap tiles (roads, terrain, Korean town labels).
        Added to the map only while detailMode is on, so no OSM tile requests happen at wide zoom. */
@@ -1180,7 +1306,12 @@
       scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); scheduleDivePointLayout();
       if (data && state.mapReady) scheduleViewLoad(900);
     });
-    map.on('click', function (e) { openCoordDetail(e.latlng.lat, e.latlng.lng, null); });
+    map.on('click', function (e) {
+      /* 세부 다이빙 포인트가 보일 때는 주요 지점(범섬 등)보다 세부 포인트를 항상 우선 연다 */
+      var ndp = nearestDivePointAt(e.latlng, 26);
+      if (ndp) { openDivePointDetail(ndp.id); return; }
+      openCoordDetail(e.latlng.lat, e.latlng.lng, null, null);
+    });
     state.mapReady = true;
     window.__jw = {
       map: map,
@@ -1193,6 +1324,9 @@
       get viewCacheSize() { return viewCache.size; },
       get particleCount() { return particles.length; },
       diveEvaluate: diveEvaluate,
+      detailIsLand: detailIsLand,
+      nearestDivePointAt: nearestDivePointAt,
+      isSeaSpotPlace: isSeaSpotPlace,
       tideEvaluate: tideEvaluate,
       extractTideExtrema: extractTideExtrema,
       lunarDateFor: lunarDateFor,
@@ -2397,7 +2531,7 @@
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
       var val = badgeValue(i, vk, hour);
-      var dive = (b.place.kind === 'jeju')
+      var dive = (b.place.kind === 'jeju' && isSeaSpotPlace(b.place, data.ma ? data.ma.points[b.pIdx] : null))
         ? diveEvaluate(data.points[b.pIdx], data.ma ? data.ma.points[b.pIdx] : null, data.times, hour, { placeId: b.place.id, lat: b.place.lat, lon: b.place.lon })
         : null;
       var key = vk + '|' + state.alt + '|' + hour + '|' + state.units + '|' + val.fmt.n + '|' + (val.dir === val.dir ? Math.round(val.dir) : '-') + '|' + (dive ? dive.level : '');
@@ -2912,6 +3046,38 @@
   /* =========================================================
    *  Detail sheet
    * ========================================================= */
+  /* 3탭(🤿 다이빙 · 🌊 물때 · 📊 예보) 표시 즉시 전환 · 육지에서는 예보만 */
+  function applyDetailTab() {
+    var d = state.detail;
+    var land = d ? detailIsLand(d) : false;
+    var tab = land ? 'forecast' : (state.detailTab || 'dive');
+    if (tab !== 'dive' && tab !== 'tide' && tab !== 'forecast') tab = 'forecast';
+    state.detailTab = tab;
+    if (shDtabs) {
+      shDtabs.hidden = land;
+      var btns = shDtabs.querySelectorAll('.dtab');
+      for (var i = 0; i < btns.length; i++) {
+        var on = btns[i].dataset.dtab === tab;
+        btns[i].classList.toggle('active', on);
+        btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    if (shPanelDive) shPanelDive.hidden = (tab !== 'dive');
+    if (shPanelTide) shPanelTide.hidden = (tab !== 'tide');
+    if (shPanelForecast) shPanelForecast.hidden = (tab !== 'forecast');
+    return tab;
+  }
+  function showSheetState(kind, msg) {
+    if (!shState) return;
+    shState.hidden = false;
+    if (kind === 'loading') shState.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
+    else shState.innerHTML = '<div class="sh-error">' + escHtml(msg || '') + '</div>';
+  }
+  function hideSheetState() {
+    if (!shState) return;
+    shState.hidden = true;
+    shState.innerHTML = '';
+  }
   function setDetail(d) {
     state.detail = d;
     markActiveDivePoint(d && d.divePoint ? d.divePoint.id : null);
@@ -2921,6 +3087,13 @@
       if (pointAbort) { try { pointAbort.abort(); } catch (e) {} pointAbort = null; }
     }
     if (d) {
+      var dk = d.divePoint ? ('dp:' + d.divePoint.id) : (d.placeId ? ('pl:' + d.placeId) : ('pt:' + d.lat.toFixed(4) + ',' + d.lon.toFixed(4)));
+      if (!(sheetEl.classList.contains('open') && state._detailKey === dk)) {
+        /* 새로 열거나 다른 지점을 누르면 기본 탭(다이빙 · 육지는 예보)과 시간별 탭으로 초기화 */
+        state.detailTab = 'dive';
+        state.sheetTab = 'hourly';
+      }
+      state._detailKey = dk;
       sheetEl.classList.add('open');
       sheetEl.setAttribute('aria-hidden', 'false');
       if (pickMarker) {
@@ -2930,6 +3103,7 @@
       renderDetail(true);
       updateFavBtn();
     } else {
+      state._detailKey = null;
       sheetEl.classList.remove('open');
       sheetEl.setAttribute('aria-hidden', 'true');
       if (pickMarker && map.hasLayer(pickMarker)) map.removeLayer(pickMarker);
@@ -3135,9 +3309,17 @@
   function openCoordDetail(lat, lon, preferredName, divePoint) {
     if (!data) return;
     stopPlay(); stopRadarPlay();
+    /* 세부 다이빙 포인트가 보일 때는 지도 탭 근접 탐색에서도 주요 지점(범섬·문섬 등)보다 세부 포인트를 우선 매칭 */
+    if (!divePoint && !preferredName && divePointsShown()) {
+      var ndp = nearestDivePointAt({ lat: lat, lng: lon }, 26);
+      if (ndp) { openDivePointDetail(ndp.id); return; }
+    }
     if (!divePoint) {
       var near = -1, best = 1e9;
+      var zNow = map ? map.getZoom() : 0;
       for (var i = 0; i < CATALOG.length; i++) {
+        /* 세부 포인트 포커스(zoom>=12.5) 중에는 주요 지점 배지가 숨겨져 있으므로 주요 지점으로 튀지 않는다 */
+        if (CATALOG[i].kind === 'jeju' && zNow >= DIVE_POINT_ZOOM) continue;
         var dd = haversine(lat, lon, CATALOG[i].lat, CATALOG[i].lon);
         if (dd < best) { best = dd; near = i; }
       }
@@ -3159,13 +3341,15 @@
       divePoint: divePoint || null,
       loading: !interp, error: null,
       fc: interp ? interp.fc : null, ma: interp ? interp.ma : null, times: interp ? interp.times : null,
-      interpolated: !!interp, pointLoaded: false, ensState: 'idle'
+      interpolated: !!interp, pointLoaded: false, ensState: 'idle',
+      seaFlag: divePoint ? true : (isJejuLand(lat, lon) ? false : undefined)
     };
 
     var cached = pointCache.get(key);
     if (cached) {
       base.fc = mergePointFc(base.fc, cached.fc);
       base.ma = mergePointMa(base.ma, cached.ma);
+      if (cached.seaFlag === true || cached.seaFlag === false) base.seaFlag = cached.seaFlag;
       base.loading = false; base.error = null; base.pointLoaded = true;
       if (cached.times && (!base.times || cached.times.length > base.times.length)) base.times = cached.times.slice();
       if (cached.ens) {
@@ -3189,6 +3373,7 @@
       if (!d || d.placeId || Math.abs(d.lat - lat) > 1e-9 || Math.abs(d.lon - lon) > 1e-9) return;
       d.fc = mergePointFc(d.fc, pt.fc);
       d.ma = mergePointMa(d.ma, pt.ma);
+      if (pt.seaFlag === true || pt.seaFlag === false) d.seaFlag = pt.seaFlag;
       if (pt.times && (!d.times || pt.times.length > d.times.length)) d.times = pt.times;
       d.loading = false; d.error = null; d.pointLoaded = true;
       renderDetail(false);
@@ -3285,7 +3470,9 @@
       if (f.daily) { fc.sr = f.daily.sunrise || null; fc.ss = f.daily.sunset || null; }
       var ma = null;
       if (m && m.hourly && m.hourly.time && data && data.ma) ma = alignMaTo(m.hourly, data.ma.times);
-      return { fc: fc, ma: ma, times: target };
+      var seaFlag;
+      if (res[1].ok && m && m.hourly && m.hourly.time) seaFlag = !hourlyMarineAllNull(m.hourly);
+      return { fc: fc, ma: ma, times: target, seaFlag: seaFlag };
     });
   }
 
@@ -3322,26 +3509,31 @@
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
 
     if (d.loading) {
-      setDiveCard(null); setTideCard(null);
-      shNow.innerHTML = ''; shHint.textContent = '';
-      shRows.innerHTML = '<div class="sh-loading"><div class="spinner"></div><div>이 위치의 바람·파도 예보를 불러오는 중…</div></div>';
+      setDiveCard(null); setDiveKey(null); setTideCard(null);
+      shNow.innerHTML = ''; shHint.textContent = ''; shRows.innerHTML = '';
+      showSheetState('loading');
+      applyDetailTab();
       return;
     }
     if (d.error) {
-      setDiveCard(null); setTideCard(null);
-      shNow.innerHTML = ''; shHint.textContent = '';
-      shRows.innerHTML = '<div class="sh-error">' + escHtml(d.error) + '</div>';
+      setDiveCard(null); setDiveKey(null); setTideCard(null);
+      shNow.innerHTML = ''; shHint.textContent = ''; shRows.innerHTML = '';
+      showSheetState('error', d.error);
+      applyDetailTab();
       return;
     }
+    hideSheetState();
 
     if (!d.placeId) maybeFetchPointEnsemble(d); /* lazy: only when days 15~30 are actually viewed */
 
+    /* 🏝️ 육지(제주시·서귀포·내륙 탭 등)는 해양 데이터가 없어 다이빙·물때 대신 예보만 보여 준다 */
+    var land = detailIsLand(d);
     var times = detailTimes(d);
     var hour = state.hour;
     if (hour > times.length - 1) { hour = times.length - 1; }
     var tStr = times[hour];
     var mi = maIdxForTime(tStr);
-    var maAll = detailMa(d);
+    var maAll = land ? null : detailMa(d);
     var ma = (maAll && mi >= 0) ? maAll : null;
     var fc = detailFc(d);
     if (!fc) return;
@@ -3352,10 +3544,12 @@
     var wh = ma ? ma.wh[mi] : NaN, wdir = ma ? ma.wdir[mi] : NaN, wp = ma ? ma.wp[mi] : NaN;
     var sh = ma ? ma.sh[mi] : NaN, sdir = ma ? ma.sdir[mi] : NaN, sp = ma ? ma.sp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
 
-    /* 🤿 다이빙 적합도 카드 (상세 상단) */
-    setDiveCard(diveEvaluate(fc, maAll, times, hour, { placeId: d.placeId, lat: d.lat, lon: d.lon }), tStr);
-    /* 🌊 물때 · 만조·간조 & 일출·일몰 카드 (다이빙 적합도 바로 아래) */
-    var tideTd = tideEvaluate(fc, maAll, times, hour, tStr);
+    /* 🤿 다이빙 적합도 카드 + 핵심 4개 수치 2×2 카드 (바다·다이빙 포인트만) */
+    var dv = land ? null : diveEvaluate(fc, maAll, times, hour, { placeId: d.placeId, lat: d.lat, lon: d.lon });
+    setDiveCard(dv, tStr);
+    setDiveKey(dv);
+    /* 🌊 물때 · 만조·간조 & 일출·일몰 카드 (바다·다이빙 포인트만) */
+    var tideTd = land ? null : tideEvaluate(fc, maAll, times, hour, tStr);
     if (tideTd && !tideTd.long) {
       var khoaSt = khoaStationFor(d.lat, d.lon);
       if (khoaSt && getKhoaKey()) {
@@ -3380,10 +3574,11 @@
     shNow.innerHTML =
       ncard('💨 바람', w.n, w.u, windSub, wnd.dir) +
       ncard('🌪️ 돌풍', g.n, g.u, altOn ? '고도에서는 미제공' : '최대 순간풍속', null) +
-      ncard('🌊 파고', fmtOpt(wh, 1, 'm'), '', waveSub, wdir) +
-      ncard('🌊 너울', fmtOpt(sh, 1, 'm'), '', swellSub, sdir) +
-      ncard('⏱️ 파주기', fmtOpt(wp, 1, 's'), '', '파도 주기', null) +
-      ncard('🌡️ 수온', fmtOpt(sst, 1, '°C'), '', '해수면 온도', null) +
+      (land ? '' :
+        ncard('🌊 파고', fmtOpt(wh, 1, 'm'), '', waveSub, wdir) +
+        ncard('🌊 너울', fmtOpt(sh, 1, 'm'), '', swellSub, sdir) +
+        ncard('⏱️ 파주기', fmtOpt(wp, 1, 's'), '', '파도 주기', null) +
+        ncard('🌡️ 수온', fmtOpt(sst, 1, '°C'), '', '해수면 온도', null)) +
       ncard('🌡️ 기온', fmtOpt(t2, 1, '°C'), '', wmo[0] + ' ' + wmo[1], null) +
       ncard('💧 강수', fmtOpt(pp, 0, '%'), '', fmtOpt(pr, 1, 'mm'), null);
 
@@ -3393,16 +3588,17 @@
       shHint.textContent = hour >= split ? '중장기 앙상블 · 추세 참고' : '선택 시간부터 24시간';
       var rows = '';
       var end = Math.min(times.length - 1, hour + 23);
-      for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour, times);
+      for (var i = hour; i <= end; i++) rows += hourlyRowHTML(fc, maAll, i, i === hour, times, land);
       shRows.innerHTML = rows;
     } else {
       shHint.textContent = Math.round(times.length / 24) + '일 · 일별 최대값';
       shRows.innerHTML = dailyHTML(fc, maAll, times);
     }
+    applyDetailTab();
     if (fresh) shList.scrollTop = 0; else shList.scrollTop = scrollTop;
   }
 
-  function hourlyRowHTML(fc, maAll, idx, isNow, times) {
+  function hourlyRowHTML(fc, maAll, idx, isNow, times, land) {
     var t = times[idx];
     var mi = maIdxForTime(t);
     var ma = (maAll && mi >= 0) ? maAll : null;
@@ -3413,9 +3609,11 @@
     var wh = ma ? ma.wh[mi] : NaN, sh = ma ? ma.sh[mi] : NaN, wp = ma ? ma.wp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
     var prob = fc.pp[idx], precip = fc.pr[idx], temp = fc.t2[idx];
     var drop = (prob === prob) ? '💧' + fmtOpt(prob, 0, '%') : '💧' + fmtOpt(precip, 1, 'mm');
-    var l2 = ma
-      ? '🌊 ' + fmtOpt(wh, 1, 'm') + ' · 너울 ' + fmtOpt(sh, 1, 'm') + ' · ' + fmtOpt(wp, 1, 's') + ' · 수온 ' + fmtOpt(sst, 1, '°') + ' · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop
-      : '🌊 – · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop;
+    var l2 = land
+      ? '🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop
+      : (ma
+        ? '🌊 ' + fmtOpt(wh, 1, 'm') + ' · 너울 ' + fmtOpt(sh, 1, 'm') + ' · ' + fmtOpt(wp, 1, 's') + ' · 수온 ' + fmtOpt(sst, 1, '°') + ' · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop
+        : '🌊 – · 🌡 ' + fmtOpt(temp, 1, '°') + ' · ' + drop);
     return '<div class="hr' + (isNow ? ' now' : '') + '">' +
       '<div class="hr-time"><b>' + fmtHM(t) + '</b><span>' + fmtMD(t) + ' (' + dayOfWeek(t) + ')</span></div>' +
       '<div class="hr-main">' +
@@ -3703,6 +3901,14 @@
       state.sheetTab = b.dataset.tab;
       renderDetail(true);
     });
+    if (shDtabs) shDtabs.addEventListener('click', function (e) {
+      var b = e.target.closest('.dtab');
+      if (!b) return;
+      if (state.detail && detailIsLand(state.detail)) return;
+      state.detailTab = b.dataset.dtab || 'dive';
+      applyDetailTab();
+      if (shList) shList.scrollTop = 0;
+    });
 
     /* drawer */
     menuBtn.addEventListener('click', openDrawer);
@@ -3839,7 +4045,8 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shMeta = $('shMeta'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shTide = $('shTide');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shMeta = $('shMeta'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shDiveKey = $('shDiveKey'); shTide = $('shTide');
+    shDtabs = $('shDtabs'); shState = $('shState'); shPanelDive = $('shPanelDive'); shPanelTide = $('shPanelTide'); shPanelForecast = $('shPanelForecast');
     divePtsBtn = $('divePtsBtn'); divePtsSec = $('divePtsSec'); divePtsList = $('divePtsList'); divePtsNote = $('divePtsNote'); diveZoneChips = $('diveZoneChips');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
     timeMain = $('timeMain'); timeSub = $('timeSub'); dockNow = $('dockNow');

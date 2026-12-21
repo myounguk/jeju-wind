@@ -97,16 +97,29 @@
       <button id="shClose" class="icon-btn" aria-label="상세 닫기">✕</button>
     </div>
   </div>
+  <div id="shDtabs" class="dtabs" role="tablist" aria-label="상세 보기">
+    <button class="dtab active" role="tab" data-dtab="dive" aria-selected="true">🤿 다이빙</button>
+    <button class="dtab" role="tab" data-dtab="tide" aria-selected="false">🌊 물때</button>
+    <button class="dtab" role="tab" data-dtab="forecast" aria-selected="false">📊 예보</button>
+  </div>
   <div id="shList" class="sh-list">
-    <div id="shDive" class="dive-card" hidden></div>
-    <div id="shTide" class="tide-card" hidden></div>
-    <div id="shNow" class="now-grid"></div>
-    <div class="sheet-tabs">
-      <button class="stab active" data-tab="hourly">시간별 (24시간)</button>
-      <button class="stab" data-tab="daily" id="tabDaily">일별 (30일)</button>
-      <span id="shHint" class="sh-hint"></span>
+    <div id="shState" class="sh-state" hidden></div>
+    <div id="shPanelDive" class="sh-panel sh-panel-dive">
+      <div id="shDive" class="dive-card" hidden></div>
+      <div id="shDiveKey" class="dive-key" hidden></div>
     </div>
-    <div id="shRows" class="sh-rows"></div>
+    <div id="shPanelTide" class="sh-panel sh-panel-tide" hidden>
+      <div id="shTide" class="tide-card" hidden></div>
+    </div>
+    <div id="shPanelForecast" class="sh-panel sh-panel-forecast" hidden>
+      <div id="shNow" class="now-grid"></div>
+      <div class="sheet-tabs">
+        <button class="stab active" data-tab="hourly">시간별 (24시간)</button>
+        <button class="stab" data-tab="daily" id="tabDaily">일별 (30일)</button>
+        <span id="shHint" class="sh-hint"></span>
+      </div>
+      <div id="shRows" class="sh-rows"></div>
+    </div>
   </div>
 </div>
 
