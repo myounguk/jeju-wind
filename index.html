@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>제주 바람·파도 — 무료 실시간 해양기상 지도</title>
 <meta name="description" content="제주·한국·동아시아 어디서나 바람·돌풍·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로. Open-Meteo·RainViewer 무료 데이터.">
-<meta name="theme-color" content="#070d18">
+<meta name="theme-color" content="#eef3f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" id="statusBarMeta" content="default">
 <meta name="apple-mobile-web-app-title" content="제주 바람·파도">
 <meta property="og:title" content="제주 바람·파도 — 무료 실시간 해양기상 지도">
 <meta property="og:description" content="제주 전역 바람·파도·너울·기온 30일 시간별 예보 지도">
@@ -18,7 +18,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="app.css">
-<script>try{var t=localStorage.getItem('jejuWind.theme.v1');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+<script>/* ☀️ 기본 라이트 모드: 저장값이 'dark'인 사람만 다크 유지, 미설정/그 외는 라이트 */try{var t=localStorage.getItem('jejuWind.theme.v1');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}</script>
 </head>
 <body>
 
@@ -35,6 +35,7 @@
   <div class="top-actions">
     <button id="searchBtn" class="icon-btn" title="위치 검색" aria-label="위치 검색">🔍</button>
     <button id="menuBtn" class="icon-btn" title="레이어 메뉴" aria-label="레이어 메뉴">☰</button>
+    <button id="btnTheme" class="icon-btn" title="다크 모드로 전환" aria-label="다크 모드로 전환" data-theme-current="light">☀️</button>
     <button id="refreshBtn" class="icon-btn" title="최신 데이터로 새로고침" aria-label="새로고침">⟳</button>
   </div>
 </header>
@@ -152,10 +153,10 @@
     <section class="dsec theme-sec" id="themeSec">
       <div class="dtitle">🎨 화면 테마</div>
       <div class="theme-seg" id="themeSeg" role="tablist" aria-label="화면 테마">
-        <button class="tseg-btn" data-theme="light" role="tab" aria-selected="false">☀️ 라이트</button>
-        <button class="tseg-btn active" data-theme="dark" role="tab" aria-selected="true">🌙 다크</button>
+        <button class="tseg-btn active" data-theme="light" role="tab" aria-selected="true">☀️ 라이트</button>
+        <button class="tseg-btn" data-theme="dark" role="tab" aria-selected="false">🌙 다크</button>
       </div>
-      <div class="theme-hint">라이트 모드는 밝은 지도와 화이트 패널로 야외에서 보기 좋아요.</div>
+      <div class="theme-hint">기본은 밝은 ☀️ 라이트 모드예요. 상단 ☀️/🌙 버튼으로 한 번에 바꿀 수 있어요.</div>
     </section>
     <section class="dsec dive-sec" id="diveSec" hidden>
       <div class="dtitle">🤿 다이빙 적합도 <span id="diveSecNote" class="dtitle-sub"></span></div>

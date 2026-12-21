@@ -38,7 +38,8 @@ button:active { transform: scale(0.97); }
   position: fixed;
   inset: 0;
   z-index: 1;
-  background: radial-gradient(ellipse at 50% 45%, #121f36 0%, #0a1424 55%, #060c17 100%);
+  /* 🌙 다크 바탕: 가장자리 비네트를 밝게 낮춰 상·하단이 탁해 보이지 않게 한다 */
+  background: radial-gradient(ellipse at 50% 45%, #21334f 0%, #1b2b44 55%, #172640 100%);
 }
 .leaflet-container {
   background: transparent;
@@ -70,7 +71,8 @@ button:active { transform: scale(0.97); }
 }
 .leaflet-bar a:hover { background: rgba(22, 38, 62, 0.95) !important; }
 .leaflet-bar a.leaflet-disabled { color: #56708c !important; }
-.leaflet-tile-pane { filter: brightness(0.8) contrast(1.08) saturate(0.85); opacity: 0.9; }
+/* 🌙 다크: Esri World_Dark_Gray_Base 자체가 어두워 육지/바다 경계·영문 지명이 묻힌다 → 밝기·대비를 올리고 opacity 1 */
+.leaflet-tile-pane { filter: brightness(1.38) contrast(1.12); opacity: 1; }
 .leaflet-radar-pane img { filter: saturate(1.15) brightness(1.05); }
 .leaflet-container.zoomfar .geo-wrap { display: none; }
 /* Zoom >= 12 detail mode: bright OpenStreetMap layer fades in, dark base fades out, heatmap softens so roads/labels stay crisp */
@@ -88,38 +90,38 @@ button:active { transform: scale(0.97); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: calc(var(--safe-top) + 8px) 12px 0;
+  gap: 6px;
+  padding: calc(var(--safe-top) + 8px) 10px 0;
   pointer-events: none;
 }
 #topbar > * { pointer-events: auto; }
-.top-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.top-actions { display: flex; gap: 5px; flex: 0 0 auto; align-items: center; }
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
-  max-width: calc(100vw - 170px);
+  max-width: calc(100vw - 184px);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 5px 12px 5px 6px;
+  border-radius: 13px;
+  padding: 4px 10px 4px 5px;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
 }
 .logo {
-  width: 32px; height: 32px;
+  width: 30px; height: 30px;
   flex: 0 0 auto;
   display: grid; place-items: center;
-  font-size: 18px;
-  border-radius: 10px;
+  font-size: 17px;
+  border-radius: 9px;
   background: linear-gradient(135deg, rgba(56, 213, 255, 0.28), rgba(63, 125, 253, 0.28));
   border: 1px solid rgba(125, 210, 255, 0.25);
 }
 .bt { min-width: 0; }
-.bt h1 { margin: 0; font-size: 15.5px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; }
-#brandSub { font-size: 10px; color: var(--muted); margin-top: 1px; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bt h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#brandSub { font-size: 9.5px; color: var(--muted); margin-top: 1px; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn {
   width: 38px; height: 38px;
   flex: 0 0 auto;
@@ -135,6 +137,9 @@ button:active { transform: scale(0.97); }
   transition: background 0.15s, transform 0.15s;
 }
 .icon-btn:hover { background: rgba(22, 36, 58, 0.9); }
+/* 375px 모바일 상단 바: 🔍 ☰ ☀️ ⟳ 4버튼 + 타이틀 카드가 겹치지 않도록 컴팩트 사이즈 */
+#topbar .icon-btn { width: 36px; height: 36px; border-radius: 11px; font-size: 16px; }
+#btnTheme { font-size: 16px; line-height: 1; padding: 0; }
 #refreshBtn.spinning { animation: spin 0.9s linear infinite; }
 
 /* ---------- Layer controls ---------- */
@@ -232,10 +237,10 @@ button:active { transform: scale(0.97); }
   left: 0; right: 0; bottom: 0;
   z-index: 1000;
   padding: 9px 12px calc(8px + var(--safe-bottom));
-  background: linear-gradient(180deg, rgba(10, 18, 32, 0.84), rgba(6, 11, 21, 0.96));
-  border-top: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(10, 18, 32, 0.80), rgba(8, 15, 27, 0.94));
+  border-top: 1px solid rgba(125, 195, 255, 0.24);
   border-radius: 18px 18px 0 0;
-  box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.30);
   backdrop-filter: blur(18px) saturate(1.2);
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
 }
@@ -390,34 +395,35 @@ button:active { transform: scale(0.97); }
   display: flex;
   align-items: center;
   gap: 3px;
-  padding: 3px 6px;
+  padding: 3px 7px;
   border-radius: 9px;
-  background: rgba(7, 14, 26, 0.8);
-  border: 1px solid rgba(120, 200, 255, 0.3);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
-  color: #f2f9ff;
-  font-size: 11px;
+  background: rgba(5, 12, 24, 0.90);
+  border: 1px solid rgba(146, 216, 255, 0.56);
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.22);
+  color: #ffffff;
+  font-size: 11.5px;
   font-weight: 700;
   line-height: 1.1;
   white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   pointer-events: auto;
   cursor: pointer;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   transition: border-color 0.15s, background 0.15s;
 }
-.jw-badge:hover { border-color: rgba(120, 220, 255, 0.7); }
-.jw-badge.active { border-color: #38d5ff; background: rgba(10, 34, 56, 0.92); box-shadow: 0 0 0 1px rgba(56, 213, 255, 0.4), 0 4px 16px rgba(0, 0, 0, 0.5); }
-.jw-badge .b-name { color: #a8c8e6; font-weight: 600; font-size: 10px; }
-.jw-badge .b-val { font-size: 12px; letter-spacing: -0.02em; }
-.jw-badge .b-unit { font-size: 9px; font-weight: 600; color: #9fc3e2; margin-left: -1px; }
-.jw-badge .b-arrow { display: inline-block; font-size: 9px; color: #7fe3ff; line-height: 1; }
-.jw-badge.l-wave { border-color: rgba(90, 170, 255, 0.34); }
-.jw-badge.l-wave .b-arrow { color: #7fb6ff; }
-.jw-badge.l-temp .b-arrow { color: #ffca6b; }
-.jw-badge.l-aq { border-color: rgba(255, 160, 120, 0.4); }
-.jw-badge.l-aq .b-arrow { color: #ffb37a; }
-.jw-badge .b-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #7fe3ff; box-shadow: 0 0 6px #7fe3ff; }
+.jw-badge:hover { border-color: rgba(160, 232, 255, 0.92); }
+.jw-badge.active { border-color: #38d5ff; background: rgba(8, 30, 52, 0.97); box-shadow: 0 0 0 1px rgba(56, 213, 255, 0.5), 0 4px 16px rgba(0, 0, 0, 0.55); }
+.jw-badge .b-name { color: #c9e1f7; font-weight: 700; font-size: 10.5px; }
+.jw-badge .b-val { font-size: 13px; letter-spacing: -0.02em; }
+.jw-badge .b-unit { font-size: 9.5px; font-weight: 700; color: #bad9f3; margin-left: -1px; }
+.jw-badge .b-arrow { display: inline-block; font-size: 9.5px; color: #8feaff; line-height: 1; text-shadow: 0 0 6px rgba(56, 213, 255, 0.55); }
+.jw-badge.l-wave { border-color: rgba(110, 185, 255, 0.62); }
+.jw-badge.l-wave .b-arrow { color: #9cc6ff; }
+.jw-badge.l-temp .b-arrow { color: #ffd27a; }
+.jw-badge.l-aq { border-color: rgba(255, 170, 130, 0.66); }
+.jw-badge.l-aq .b-arrow { color: #ffc08a; }
+.jw-badge .b-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #90ebff; box-shadow: 0 0 7px #90ebff; }
 .jw-badge .b-dive { flex: 0 0 auto; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #9fb8d1; }
 .jw-badge .b-dive.lv-good { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.9); }
 .jw-badge .b-dive.lv-mid { background: #fbbf24; box-shadow: 0 0 6px rgba(251, 191, 36, 0.9); }
@@ -691,8 +697,8 @@ button:active { transform: scale(0.97); }
   pointer-events: none; z-index: 2;
 }
 .leaflet-marker-icon.geo-wrap { background: transparent; border: none; }
-.geo-label { transform: translate(-50%, -50%); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; color: rgba(190, 226, 255, 0.62); text-shadow: 0 1px 5px rgba(0, 0, 0, 0.85); white-space: nowrap; pointer-events: none; }
-.geo-label.sea { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; color: rgba(150, 200, 240, 0.4); }
+.geo-label { transform: translate(-50%, -50%); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; color: rgba(222, 240, 255, 0.86); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.6); white-space: nowrap; pointer-events: none; }
+.geo-label.sea { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; color: rgba(184, 222, 250, 0.68); }
 
 /* ---------- Right layer drawer ---------- */
 .drawer-backdrop {
@@ -1028,9 +1034,13 @@ button:active { transform: scale(0.97); }
 
 /* ---------- Desktop ---------- */
 @media (min-width: 760px) {
-  #topbar { padding-left: 16px; padding-right: 16px; }
+  #topbar { padding-left: 16px; padding-right: 16px; gap: 8px; }
+  #topbar .icon-btn { width: 38px; height: 38px; font-size: 17px; border-radius: 12px; }
+  .top-actions { gap: 6px; }
   .bt h1 { font-size: 17px; }
-  .brand { max-width: none; }
+  .brand { max-width: none; padding: 5px 12px 5px 6px; gap: 8px; }
+  .logo { width: 32px; height: 32px; font-size: 18px; border-radius: 10px; }
+  #brandSub { font-size: 10px; }
   #layerWrap { left: 16px; right: 16px; }
   .chip { padding: 0 13px; font-size: 13px; }
   #dock {
@@ -1072,8 +1082,13 @@ button:active { transform: scale(0.97); }
   .chip { padding: 0 8px; font-size: 11.5px; height: 32px; }
   .now-grid { gap: 4px; }
   .ncard .nv { font-size: 13.5px; }
-  .brand { max-width: calc(100vw - 150px); }
-  .icon-btn { width: 34px; height: 34px; }
+  #topbar { gap: 5px; padding-left: 8px; padding-right: 8px; }
+  .brand { max-width: calc(100vw - 172px); padding: 4px 8px 4px 4px; gap: 6px; }
+  .logo { width: 28px; height: 28px; font-size: 16px; }
+  .bt h1 { font-size: 14px; }
+  #brandSub { font-size: 9px; }
+  .top-actions { gap: 4px; }
+  .icon-btn, #topbar .icon-btn { width: 34px; height: 34px; }
 }
 
 /* ---------- 🗺️ 서귀포 세부 다이빙 포인트 (zoom >= 12.5 / toggle) ---------- */
@@ -1188,12 +1203,13 @@ html[data-theme="light"] {
 }
 html[data-theme="light"] body { color: #0b1b33; }
 html[data-theme="light"] #map {
-  background: radial-gradient(ellipse at 50% 45%, #dde7f2 0%, #edf3f9 55%, #f6f9fc 100%);
+  background: radial-gradient(ellipse at 50% 45%, #d6e3f0 0%, #e9f1f8 55%, #f4f8fc 100%);
 }
 html[data-theme="light"] .leaflet-container { background: #e9f0f7; }
 html[data-theme="light"] .leaflet-container a { color: #1d4e89; }
+/* ☀️ 라이트(야외 주간): 밝은 회색 Esri 지도 위에서도 육지/바다 경계와 도로·지명이 또렷하도록 대비·채도를 올린다 */
 html[data-theme="light"] .leaflet-container.theme-light .leaflet-tile-pane,
-html[data-theme="light"] .leaflet-tile-pane { filter: contrast(1.16) brightness(0.99) saturate(0.9); opacity: 1; }
+html[data-theme="light"] .leaflet-tile-pane { filter: contrast(1.22) brightness(0.96) saturate(1.06); opacity: 1; }
 html[data-theme="light"] .leaflet-detail-pane img { filter: saturate(0.94) contrast(1.03); }
 html[data-theme="light"] .leaflet-control-attribution {
   background: rgba(255, 255, 255, 0.82) !important; color: #3c5674 !important;
@@ -1239,9 +1255,9 @@ html[data-theme="light"] .seg button.active { color: #fff; }
 
 /* bottom dock */
 html[data-theme="light"] #dock {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.90), rgba(246, 249, 252, 0.97));
-  border-top-color: var(--line);
-  box-shadow: 0 -8px 28px rgba(20, 45, 80, 0.18);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.93), rgba(245, 249, 253, 0.98));
+  border-top-color: rgba(24, 64, 118, 0.22);
+  box-shadow: 0 -8px 26px rgba(15, 40, 80, 0.22);
 }
 html[data-theme="light"] .dock-now { color: #3c5674; }
 html[data-theme="light"] .dock-now b { color: #0b1b33; }
@@ -1269,24 +1285,25 @@ html[data-theme="light"] .legend-ticks span { color: #425c79; }
 
 /* map point badges */
 html[data-theme="light"] .jw-badge {
-  background: rgba(255, 255, 255, 0.92); border-color: rgba(24, 74, 138, 0.32); color: #0b1b33;
-  box-shadow: 0 3px 10px rgba(20, 45, 80, 0.22);
+  background: rgba(255, 255, 255, 0.96); border-color: rgba(18, 62, 122, 0.50); color: #08203c;
+  box-shadow: 0 3px 12px rgba(15, 40, 80, 0.30), 0 0 0 1px rgba(255, 255, 255, 0.65);
 }
-html[data-theme="light"] .jw-badge:hover { border-color: rgba(10, 102, 194, 0.7); }
+html[data-theme="light"] .jw-badge:hover { border-color: rgba(10, 102, 194, 0.9); }
 html[data-theme="light"] .jw-badge.active {
   border-color: #0a66c2; background: #eaf4ff;
-  box-shadow: 0 0 0 1px rgba(10, 102, 194, 0.4), 0 4px 12px rgba(20, 45, 80, 0.22);
+  box-shadow: 0 0 0 1px rgba(10, 102, 194, 0.5), 0 4px 14px rgba(15, 40, 80, 0.28);
 }
-html[data-theme="light"] .jw-badge .b-name { color: #34557a; }
-html[data-theme="light"] .jw-badge .b-unit { color: #4a6a8c; }
-html[data-theme="light"] .jw-badge .b-arrow { color: #0a6fd6; }
-html[data-theme="light"] .jw-badge.l-wave .b-arrow { color: #1f5fd0; }
-html[data-theme="light"] .jw-badge.l-temp .b-arrow { color: #b26a00; }
-html[data-theme="light"] .jw-badge.l-aq .b-arrow { color: #b25000; }
-html[data-theme="light"] .jw-badge .b-dot { background: #0a84cc; box-shadow: 0 0 0 1px rgba(10, 102, 194, 0.25); }
-html[data-theme="light"] .jw-badge::after { background: linear-gradient(180deg, rgba(19, 110, 190, 0.9), rgba(19, 110, 190, 0.15)); }
-html[data-theme="light"] .geo-label { color: rgba(22, 48, 84, 0.78); text-shadow: 0 1px 4px rgba(255, 255, 255, 0.9); }
-html[data-theme="light"] .geo-label.sea { color: rgba(30, 62, 100, 0.58); }
+html[data-theme="light"] .jw-badge .b-name { color: #1f4268; text-shadow: none; }
+html[data-theme="light"] .jw-badge .b-val { color: #08203c; text-shadow: none; }
+html[data-theme="light"] .jw-badge .b-unit { color: #2e5074; text-shadow: none; }
+html[data-theme="light"] .jw-badge .b-arrow { color: #0757b8; text-shadow: none; }
+html[data-theme="light"] .jw-badge.l-wave .b-arrow { color: #1449b8; }
+html[data-theme="light"] .jw-badge.l-temp .b-arrow { color: #9a5a00; }
+html[data-theme="light"] .jw-badge.l-aq .b-arrow { color: #9a4200; }
+html[data-theme="light"] .jw-badge .b-dot { background: #0a7ac2; box-shadow: 0 0 0 1px rgba(10, 102, 194, 0.35); }
+html[data-theme="light"] .jw-badge::after { background: linear-gradient(180deg, rgba(19, 110, 190, 0.95), rgba(19, 110, 190, 0.2)); }
+html[data-theme="light"] .geo-label { color: rgba(12, 36, 70, 0.92); text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95), 0 0 6px rgba(255, 255, 255, 0.8); }
+html[data-theme="light"] .geo-label.sea { color: rgba(18, 50, 88, 0.72); }
 
 /* detail sheet */
 html[data-theme="light"] .sheet {

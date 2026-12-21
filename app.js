@@ -132,7 +132,7 @@
   var state = {
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
-    divePtsOn: false, diveZone: 'all', theme: 'dark',
+    divePtsOn: false, diveZone: 'all', theme: 'light',
     detail: null, sheetTab: 'hourly', detailTab: 'dive', _detailKey: null,
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
@@ -148,7 +148,7 @@
   var radarBar, radarLiveBtn, radarInfo;
   var drawer, drawerBackdrop, drawerClose, drawerRadar, dUnitSeg, altSeg, swParticles, swIsobars;
   var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
-  var themeSeg;
+  var themeSeg, btnTheme;
   var radarLayer = null;
   var baseLayer = null, osmLayer = null, detailMode = false;
   var coastLayers = [];
@@ -1177,14 +1177,19 @@
   }
   var lutCache = {};
   function getLUT(varKey) {
-    if (lutCache[varKey]) return lutCache[varKey];
+    /* ☀️ 라이트 모드(밝은 지도)에서는 히트맵 색을 조금 더 진하게(alpha ×1.18) 그려 야외 시인성을 높인다.
+       🌙 다크 모드는 기존 alpha(×0.92) 유지. */
+    var light = isLightTheme();
+    var cacheKey = varKey + (light ? '|light' : '|dark');
+    if (lutCache[cacheKey]) return lutCache[cacheKey];
     var stops = PALETTES[VARS[varKey].palette];
     var lut = new Uint8ClampedArray(256 * 4);
+    var aMul = light ? 1.18 : 0.92;
     for (var i = 0; i < 256; i++) {
       var c = paletteAt(stops, i / 255);
-      lut[i * 4] = c[0]; lut[i * 4 + 1] = c[1]; lut[i * 4 + 2] = c[2]; lut[i * 4 + 3] = c[3] * 0.92 * 255;
+      lut[i * 4] = c[0]; lut[i * 4 + 1] = c[1]; lut[i * 4 + 2] = c[2]; lut[i * 4 + 3] = Math.min(1, c[3] * aMul) * 255;
     }
-    lutCache[varKey] = lut;
+    lutCache[cacheKey] = lut;
     return lut;
   }
   function paletteGradientCss(varKey) {
@@ -1210,10 +1215,10 @@
     var arr = [];
     for (var i = 0; i < 64; i++) {
       var f = i / 63;
-      var r = Math.round(28 + f * 152);
-      var g = Math.round(22 + f * 8);
-      var b = Math.round(100 + f * 42);
-      arr.push('rgba(' + r + ',' + g + ',' + b + ',' + (0.62 + f * 0.28).toFixed(2) + ')');
+      var r = Math.round(22 + f * 140);
+      var g = Math.round(16 + f * 10);
+      var b = Math.round(92 + f * 44);
+      arr.push('rgba(' + r + ',' + g + ',' + b + ',' + (0.70 + f * 0.27).toFixed(2) + ')');
     }
     return arr;
   })();
@@ -1364,15 +1369,16 @@
 
   /* =========================================================
    *  ☀️ Light / 🌙 Dark theme
-   *  localStorage(jejuWind.theme.v1) · ☰ drawer 상단 토글
+   *  기본 = ☀️ 라이트 (localStorage jejuWind.theme.v1 미설정 시 light, 'dark' 저장 시만 dark 유지)
+   *  전환: 상단 원터치 #btnTheme(☀️/🌙) ↔ ☰ drawer 상단 #themeSeg 양방향 동기화
    * ========================================================= */
-  function isLightTheme() { return state.theme === 'light'; }
+  function isLightTheme() { return state.theme !== 'dark'; }
   function readSavedTheme() {
     try {
       var t = localStorage.getItem(THEME_KEY);
-      if (t === 'light' || t === 'dark') return t;
+      if (t === 'dark') return 'dark';
     } catch (e) {}
-    return 'dark';
+    return 'light';
   }
   function coastStylesFor(theme) {
     var light = theme === 'light';
@@ -1388,11 +1394,13 @@
     };
   }
   function updateThemeUI() {
-    var light = isLightTheme();
+    var light = state.theme !== 'dark';
     document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
     document.documentElement.classList.toggle('theme-light', light);
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', light ? '#eef3f8' : '#070d18');
+    var sb = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (sb) sb.setAttribute('content', light ? 'default' : 'black-translucent');
     if (themeSeg) {
       var btns = themeSeg.querySelectorAll('.tseg-btn');
       for (var i = 0; i < btns.length; i++) {
@@ -1400,6 +1408,13 @@
         btns[i].classList.toggle('active', on);
         btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
       }
+    }
+    if (btnTheme) {
+      var nextLabel = light ? '다크 모드로 전환' : '라이트 모드로 전환';
+      btnTheme.textContent = light ? '☀️' : '🌙';
+      btnTheme.setAttribute('data-theme-current', light ? 'light' : 'dark');
+      btnTheme.setAttribute('aria-label', nextLabel);
+      btnTheme.title = nextLabel;
     }
   }
   function applyThemeToMap() {
@@ -2511,7 +2526,8 @@
       var ci = clamp(Math.round(sp / 30 * 63), 0, 63);
       if (bright) {
         ctx.strokeStyle = P_DARK_LUT[ci];
-        ctx.lineWidth = sp > 14 ? 2.2 : sp > 7 ? 1.85 : 1.5;
+        var lightP = isLightTheme();
+        ctx.lineWidth = lightP ? (sp > 14 ? 2.55 : sp > 7 ? 2.1 : 1.7) : (sp > 14 ? 2.2 : sp > 7 ? 1.85 : 1.5);
       } else {
         ctx.strokeStyle = P_COLOR_LUT[ci];
         ctx.lineWidth = sp > 14 ? 1.7 : sp > 7 ? 1.35 : 1.05;
@@ -3997,13 +4013,14 @@
 
     /* drawer */
     menuBtn.addEventListener('click', openDrawer);
+    if (btnTheme) btnTheme.addEventListener('click', function () { setTheme(isLightTheme() ? 'dark' : 'light'); });
     if (divePtsBtn) divePtsBtn.addEventListener('click', function () { toggleDivePoints(); });
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
     drawerRadar.addEventListener('click', function () { closeDrawer(); enterRadar(); });
     drawer.addEventListener('click', function (e) {
       var tbtn = e.target.closest('#themeSeg .tseg-btn');
-      if (tbtn) { setTheme(tbtn.dataset.theme || 'dark'); return; }
+      if (tbtn) { setTheme(tbtn.dataset.theme || 'light'); return; }
       var zchip = e.target.closest('.dzchip');
       if (zchip) {
         state.diveZone = zchip.dataset.zone || 'all';
@@ -4151,6 +4168,7 @@
     searchBtn = $('searchBtn'); menuBtn = $('menuBtn');
     khoaStatus = $('khoaStatus'); khoaKeyInput = $('khoaKeyInput'); khoaSaveBtn = $('khoaSaveBtn'); khoaClearBtn = $('khoaClearBtn');
     themeSeg = $('themeSeg');
+    btnTheme = $('btnTheme');
 
     initTheme();
     consumeKhoaHash();
