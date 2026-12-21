@@ -47,9 +47,12 @@
   </div>
   <div class="sub-row">
     <div id="subRow" class="sub-chips"></div>
-    <div id="unitToggle" class="seg" aria-label="풍속 단위">
-      <button data-u="ms" class="active">m/s</button>
-      <button data-u="kt">kt</button>
+    <div class="sub-actions">
+      <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포 세부 다이빙 포인트 38곳 표시">🤿 다이빙 포인트</button>
+      <div id="unitToggle" class="seg" aria-label="풍속 단위">
+        <button data-u="ms" class="active">m/s</button>
+        <button data-u="kt">kt</button>
+      </div>
     </div>
   </div>
 </div>
@@ -87,6 +90,7 @@
     <div class="sh-t">
       <h2 id="shName">–</h2>
       <div id="shSub" class="sh-sub"></div>
+      <div id="shMeta" class="sh-meta" hidden></div>
     </div>
     <div class="sh-actions">
       <button id="shFav" class="icon-btn fav-btn" aria-label="즐겨찾기 저장" title="즐겨찾기">☆</button>
@@ -111,7 +115,7 @@
   <div class="search-panel" role="dialog" aria-label="위치 검색">
     <div class="search-head">
       <span class="si" aria-hidden="true">🔍</span>
-      <input id="searchInput" type="search" placeholder="도시·지역 검색 (예: 부산, 오키나와, 도쿄)" autocomplete="off" enterkeyhint="search">
+      <input id="searchInput" type="search" placeholder="도시·지역·다이빙 포인트 검색 (예: 콧구멍, 부산)" autocomplete="off" enterkeyhint="search">
       <button id="searchClose" class="icon-btn" aria-label="검색 닫기">✕</button>
     </div>
     <div id="searchStatus" class="search-status"></div>
@@ -134,6 +138,17 @@
     <section class="dsec dive-sec" id="diveSec" hidden>
       <div class="dtitle">🤿 다이빙 적합도 <span id="diveSecNote" class="dtitle-sub"></span></div>
       <div id="diveList" class="dive-list"></div>
+    </section>
+    <section class="dsec dpts-sec" id="divePtsSec">
+      <div class="dtitle">🗺️ 세부 다이빙 포인트 <span id="divePtsNote" class="dtitle-sub">38곳 · 탭하면 이동</span></div>
+      <div id="diveZoneChips" class="dzone-chips" role="tablist" aria-label="다이빙 포인트 권역">
+        <button class="dzchip active" data-zone="all" role="tab">전체</button>
+        <button class="dzchip" data-zone="범섬" role="tab">범섬</button>
+        <button class="dzchip" data-zone="문섬" role="tab">문섬</button>
+        <button class="dzchip" data-zone="섶섬" role="tab">섶섬</button>
+        <button class="dzchip" data-zone="연안" role="tab">연안</button>
+      </div>
+      <div id="divePtsList" class="dpts-list"></div>
     </section>
     <section class="dsec">
       <div class="dtitle">강수 · 레이더</div>

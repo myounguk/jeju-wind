@@ -1005,3 +1005,82 @@ button:active { transform: scale(0.97); }
   .brand { max-width: calc(100vw - 150px); }
   .icon-btn { width: 34px; height: 34px; }
 }
+
+/* ---------- 🗺️ 서귀포 세부 다이빙 포인트 (zoom >= 12.5 / toggle) ---------- */
+.sub-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.divept-toggle { display: inline-flex; align-items: center; gap: 3px; }
+.divept-toggle.active {
+  background: rgba(56, 213, 255, 0.22);
+  border-color: rgba(56, 213, 255, 0.7);
+  color: #eaf9ff;
+  box-shadow: 0 0 0 1px rgba(56, 213, 255, 0.25);
+}
+.leaflet-marker-icon.divept-wrap { background: transparent; border: none; }
+.jw-divept { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.leaflet-container:not(.divepts-on) .jw-divept { display: none; }
+.jw-divept .dp-dot {
+  position: absolute; left: -4px; top: -4px; width: 8px; height: 8px;
+  border-radius: 50%; background: #fbbf24;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 5px rgba(0, 0, 0, 0.55);
+  pointer-events: auto; cursor: pointer;
+}
+.jw-divept.lv-beginner .dp-dot { background: #34d399; }
+.jw-divept.lv-mid .dp-dot { background: #fbbf24; }
+.jw-divept.lv-adv .dp-dot { background: #fb7185; }
+.jw-divept.lv-mixed .dp-dot { background: linear-gradient(135deg, #34d399 0 50%, #fbbf24 50% 100%); }
+.jw-divept.active .dp-dot { box-shadow: 0 0 0 2px #38d5ff, 0 0 10px rgba(56, 213, 255, 0.9); }
+.jw-divept .dp-label {
+  position: absolute; display: none;
+  padding: 0 3px; border-radius: 5px;
+  background: rgba(6, 13, 25, 0.84);
+  border: 1px solid rgba(140, 205, 255, 0.28);
+  color: #e8f6ff; font-size: 9.5px; font-weight: 700; line-height: 1.35; letter-spacing: -0.01em;
+  white-space: nowrap; pointer-events: auto; cursor: pointer;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+}
+.leaflet-container.divepts-labels .jw-divept .dp-label { display: block; }
+.jw-divept.lv-adv .dp-label { border-color: rgba(251, 113, 133, 0.38); }
+.jw-divept.lv-beginner .dp-label { border-color: rgba(52, 211, 153, 0.34); }
+.jw-divept.hidden-dplab .dp-label { display: none !important; }
+.jw-divept.hidden-dp { display: none !important; }
+.jw-divept.active .dp-label { border-color: #38d5ff; background: rgba(10, 34, 56, 0.94); }
+.leaflet-container.divefocus .jw-badge-jeju { display: none !important; }
+
+.sh-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sh-meta .mchip {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+  border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 1; white-space: nowrap;
+  background: rgba(56, 213, 255, 0.12); border: 1px solid rgba(56, 213, 255, 0.34); color: #cfeeff;
+}
+.sh-meta .mchip.lv-beginner { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.48); color: #b8f7de; }
+.sh-meta .mchip.lv-mid { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.48); color: #ffe6a8; }
+.sh-meta .mchip.lv-adv { background: rgba(251, 113, 133, 0.15); border-color: rgba(251, 113, 133, 0.5); color: #ffc3cd; }
+.sh-meta .mchip.lv-mixed { background: rgba(56, 213, 255, 0.12); border-color: rgba(56, 213, 255, 0.4); color: #d4f3ff; }
+.sh-meta .mchip.entry { background: rgba(140, 200, 255, 0.10); border-color: rgba(140, 200, 255, 0.26); color: #c7dcf1; }
+
+.dzone-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.dzchip {
+  height: 26px; padding: 0 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(140, 200, 255, 0.14);
+  color: #a9c1d9; font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.dzchip.active { background: rgba(56, 213, 255, 0.18); border-color: rgba(56, 213, 255, 0.6); color: #eaf9ff; }
+.dpts-list { display: flex; flex-direction: column; gap: 4px; max-height: 310px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.dpt-item {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px;
+  border-radius: 9px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(140, 200, 255, 0.12);
+  color: #dbeaf9; font-size: 12px; text-align: left; flex: 0 0 auto;
+  transition: background 0.15s, border-color 0.15s;
+}
+.dpt-item:hover { background: rgba(255, 255, 255, 0.09); }
+.dpt-item.active { border-color: #38d5ff; background: rgba(56, 213, 255, 0.14); }
+.dpt-item .dpt-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.8); background: #fbbf24; }
+.dpt-item.lv-beginner .dpt-dot { background: #34d399; }
+.dpt-item.lv-mid .dpt-dot { background: #fbbf24; }
+.dpt-item.lv-adv .dpt-dot { background: #fb7185; }
+.dpt-item.lv-mixed .dpt-dot { background: linear-gradient(135deg, #34d399 0 50%, #fbbf24 50% 100%); }
+.dpt-item .dpt-name { flex: 0 1 auto; font-weight: 700; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dpt-item .dpt-meta { margin-left: auto; flex: 0 0 auto; font-size: 10px; color: #96b2cd; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dpt-item .dchev { flex: 0 0 auto; font-size: 15px; color: #7f98b3; }

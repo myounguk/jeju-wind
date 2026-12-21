@@ -81,6 +81,12 @@
 
   /* Named places: 12 Jeju diving spots + major Korean / East Asian cities */
   var JEJU_SPOTS = window.JEJU_GEO.spots;
+  /* 🗺️ 서귀포 세부 다이빙 포인트 38곳 (좌표·수심·난이도·입수방식: mapdata.js) */
+  var DIVE_POINTS = window.JEJU_GEO.divePoints || [];
+  var DIVE_POINT_MAP = {};
+  for (var dpi0 = 0; dpi0 < DIVE_POINTS.length; dpi0++) DIVE_POINT_MAP[DIVE_POINTS[dpi0].id] = DIVE_POINTS[dpi0];
+  var DIVE_POINT_ZOOM = 12.5;
+  var DIVE_ZONES = ['all', '범섬', '문섬', '섶섬', '연안'];
   var EXTRA_PLACES = [
     { id: 'seoul', name: '서울', lat: 37.5665, lon: 126.9780, prio: 13 },
     { id: 'busan', name: '부산', lat: 35.1796, lon: 129.0756, prio: 14 },
@@ -122,13 +128,15 @@
   var state = {
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
+    divePtsOn: false, diveZone: 'all',
     detail: null, sheetTab: 'hourly',
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
 
   function $(id) { return document.getElementById(id); }
   var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shRows, shHint, shClose, shFav;
-  var shDive, shTide, diveSec, diveList, diveSecNote;
+  var shDive, shTide, diveSec, diveList, diveSecNote, shMeta;
+  var divePtsBtn, divePtsSec, divePtsList, divePtsNote, diveZoneChips;
   var khoaStatus, khoaKeyInput, khoaSaveBtn, khoaClearBtn;
   var timeMain, timeSub, dockNow, hourSlider, dayPills, playBtn, legendTitle, legendNote, legendBar, legendTicks;
   var layerRow, subRow, unitToggle, refreshBtn, toastEl, brandSub, dockEl, layerWrap, topbarEl, sheetTabsEl, longBadge;
@@ -143,6 +151,9 @@
   var heatCanvas, particleCanvas, isobarCanvas, heatCtx = null, particleCtx = null, isobarCtx = null;
   var pickMarker = null;
   var badges = [];
+  var diveMarkers = [];
+  var diveLayoutQueued = false;
+  var lastDiveLayout = { total: 0, visible: 0, labels: 0, hiddenLabels: [], hiddenPoints: [], overlaps: 0, zoom: 0 };
   var dayGroups = [];
   var fieldCache = new Map();
   var uvCache = new Map();
@@ -381,6 +392,189 @@
     diveList.innerHTML = html;
     if (diveSecNote) {
       diveSecNote.textContent = fmtShort(data.times[state.hour]) + ' 기준' + (anyLong ? ' · 일부 파도 예보 없음(10일 초과)' : '') + ' · 탭하면 상세';
+    }
+  }
+
+  /* =========================================================
+   *  🗺️ 서귀포 세부 다이빙 포인트 (38곳)
+   *  기본 줌(<12.5)에서는 숨김 · 상단 🤿 토글 또는 zoom>=12.5에서 표시
+   * ========================================================= */
+  function divePointById(id) { return DIVE_POINT_MAP[id] || null; }
+
+  function initDivePoints() {
+    if (!map || diveMarkers.length) return;
+    diveMarkers = [];
+    for (var i = 0; i < DIVE_POINTS.length; i++) {
+      var dp = DIVE_POINTS[i];
+      var html = '<div class="jw-divept lv-' + escHtml(dp.levelClass) + '" data-id="' + escHtml(dp.id) + '">' +
+        '<span class="dp-dot" aria-hidden="true"></span>' +
+        '<span class="dp-label">' + escHtml(dp.label) + '</span></div>';
+      var icon = L.divIcon({ className: 'divept-wrap', html: html, iconSize: [0, 0], iconAnchor: [0, 0] });
+      var m = L.marker([dp.lat, dp.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, pane: 'diveptPane', zIndexOffset: 800 + i });
+      m.addTo(map);
+      var wrapEl = m.getElement();
+      var el = wrapEl ? wrapEl.querySelector('.jw-divept') : null;
+      if (el) {
+        (function (id, node) {
+          node.addEventListener('click', function (ev) { ev.stopPropagation(); openDivePointDetail(id); });
+        })(dp.id, el);
+      }
+      diveMarkers.push({ dp: dp, idx: i, marker: m, el: el, wrapEl: wrapEl, lab: el ? el.querySelector('.dp-label') : null });
+    }
+  }
+
+  function updateDivePointMode() {
+    if (!map) return;
+    var cont = map.getContainer();
+    var z = map.getZoom();
+    var zoomOn = z >= DIVE_POINT_ZOOM;
+    var on = zoomOn || !!state.divePtsOn;
+    cont.classList.toggle('divepts-on', on);
+    cont.classList.toggle('divepts-labels', zoomOn);
+    cont.classList.toggle('divefocus', zoomOn);
+    if (divePtsBtn) {
+      divePtsBtn.classList.toggle('active', !!state.divePtsOn);
+      divePtsBtn.setAttribute('aria-pressed', state.divePtsOn ? 'true' : 'false');
+    }
+    if (zoomOn) scheduleDivePointLayout();
+    else {
+      for (var i = 0; i < diveMarkers.length; i++) {
+        var el = diveMarkers[i].el;
+        if (!el) continue;
+        el.classList.remove('hidden-dp', 'hidden-dplab');
+        if (diveMarkers[i].lab) { diveMarkers[i].lab.style.left = ''; diveMarkers[i].lab.style.top = ''; }
+      }
+      lastDiveLayout = { total: DIVE_POINTS.length, visible: 0, labels: 0, hiddenLabels: [], hiddenPoints: [], overlaps: 0, zoom: z };
+    }
+  }
+
+  function toggleDivePoints(force) {
+    var nv = (typeof force === 'boolean') ? force : !state.divePtsOn;
+    if (nv === state.divePtsOn) return;
+    state.divePtsOn = nv;
+    updateDivePointMode();
+    if (nv) {
+      var z = map ? map.getZoom() : 0;
+      toast(z >= DIVE_POINT_ZOOM ? '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳을 표시합니다' : '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 서귀포를 확대하면 이름이 보여요', 2600);
+      if (z >= DIVE_POINT_ZOOM) scheduleDivePointLayout();
+    } else {
+      toast('세부 다이빙 포인트 표시를 껐어요', 1800);
+    }
+  }
+
+  function scheduleDivePointLayout() {
+    if (diveLayoutQueued) return;
+    diveLayoutQueued = true;
+    requestAnimationFrame(function () { diveLayoutQueued = false; layoutDivePoints(); });
+  }
+
+  /* 라벨이 서로·다른 점과 겹치지 않도록 8방향으로 배치하고, 자리가 없으면 라벨만 숨긴다. */
+  function layoutDivePoints() {
+    if (!map || !diveMarkers.length) return;
+    var z = map.getZoom();
+    if (z < DIVE_POINT_ZOOM) return;
+    var size = map.getSize(), W = size.x, H = size.y;
+    var rootStyles = getComputedStyle(document.documentElement);
+    var topSafe = parseFloat(rootStyles.getPropertyValue('--top-h')) || 136;
+    var dockH = parseFloat(rootStyles.getPropertyValue('--dock-h')) || 196;
+    var dockTop = H - dockH;
+    var LAB_H = 15;
+    var i, j;
+    var items = [];
+    for (i = 0; i < diveMarkers.length; i++) {
+      var dm = diveMarkers[i];
+      if (!dm.el) continue;
+      dm.el.classList.remove('hidden-dp', 'hidden-dplab');
+      if (dm.lab) { dm.lab.style.left = ''; dm.lab.style.top = ''; }
+      var pt = map.latLngToContainerPoint([dm.dp.lat, dm.dp.lon]);
+      dm._pt = pt;
+      dm._w = (dm.lab && dm.lab.offsetWidth) ? dm.lab.offsetWidth : (dm.dp.label.length * 10 + 8);
+      if (dm.lab && dm.lab.offsetHeight) LAB_H = dm.lab.offsetHeight;
+      dm._vis = pt.x >= 2 && pt.x <= W - 2 && pt.y >= topSafe - 2 && pt.y <= dockTop + 2;
+      items.push(dm);
+    }
+    var dotBoxes = [], hiddenPoints = [], order = [];
+    for (i = 0; i < items.length; i++) {
+      var it = items[i], p = it._pt;
+      if (!it._vis) { it.el.classList.add('hidden-dp'); hiddenPoints.push(it.dp.id); continue; }
+      dotBoxes.push({ x1: p.x - 5, y1: p.y - 5, x2: p.x + 5, y2: p.y + 5 });
+      order.push(it);
+    }
+    /* 밀집한 곳부터 먼저 자리를 잡아 라벨이 최대한 많이 보이도록 */
+    for (i = 0; i < order.length; i++) {
+      var nb = 0;
+      for (j = 0; j < order.length; j++) {
+        if (i === j) continue;
+        if (Math.abs(order[i]._pt.x - order[j]._pt.x) < 46 && Math.abs(order[i]._pt.y - order[j]._pt.y) < 24) nb++;
+      }
+      order[i]._nb = nb;
+    }
+    order.sort(function (a, b) { return b._nb - a._nb || a.idx - b.idx; });
+    function hit(b, list) {
+      for (var k = 0; k < list.length; k++) {
+        var o = list[k];
+        if (b.x1 < o.x2 + 1 && b.x2 > o.x1 - 1 && b.y1 < o.y2 + 1 && b.y2 > o.y1 - 1) return true;
+      }
+      return false;
+    }
+    function inSafe(b) { return b.x1 >= 3 && b.x2 <= W - 3 && b.y1 >= topSafe + 2 && b.y2 <= dockTop - 2; }
+    var labelBoxes = [], hiddenLabels = [];
+    for (i = 0; i < order.length; i++) {
+      var o = order[i], px = o._pt.x, py = o._pt.y, w = o._w;
+      var h = LAB_H;
+      var places = [];
+      var radii = [6, 14, 22, 30];
+      for (var ri = 0; ri < radii.length; ri++) {
+        var r = radii[ri];
+        places.push(
+          [r, -h / 2], [-w - r, -h / 2],
+          [r, -h - r * 0.75], [-w - r, -h - r * 0.75],
+          [r, r * 0.75], [-w - r, r * 0.75],
+          [-w / 2, -h - r], [-w / 2, r]
+        );
+      }
+      var chosen = null;
+      for (var c = 0; c < places.length; c++) {
+        var box = { x1: px + places[c][0], y1: py + places[c][1], x2: px + places[c][0] + w, y2: py + places[c][1] + LAB_H };
+        if (!inSafe(box)) continue;
+        if (hit(box, dotBoxes) || hit(box, labelBoxes)) continue;
+        chosen = { box: box, dx: places[c][0], dy: places[c][1] };
+        break;
+      }
+      if (!chosen) { o.el.classList.add('hidden-dplab'); hiddenLabels.push(o.dp.id); continue; }
+      if (o.lab) { o.lab.style.left = chosen.dx.toFixed(1) + 'px'; o.lab.style.top = chosen.dy.toFixed(1) + 'px'; }
+      labelBoxes.push(chosen.box);
+    }
+    var overlaps = 0;
+    for (i = 0; i < labelBoxes.length; i++) for (j = i + 1; j < labelBoxes.length; j++) if (hit(labelBoxes[i], [labelBoxes[j]])) overlaps++;
+    lastDiveLayout = { total: DIVE_POINTS.length, visible: order.length, labels: labelBoxes.length, hiddenLabels: hiddenLabels, hiddenPoints: hiddenPoints, overlaps: overlaps, zoom: z, W: W, H: H };
+  }
+
+  function markActiveDivePoint(id) {
+    for (var i = 0; i < diveMarkers.length; i++) {
+      var on = !!id && diveMarkers[i].dp.id === id;
+      if (diveMarkers[i].el) diveMarkers[i].el.classList.toggle('active', on);
+    }
+  }
+
+  function renderDivePtsList() {
+    if (!divePtsList) return;
+    var zone = state.diveZone || 'all';
+    var activeId = (state.detail && state.detail.divePoint) ? state.detail.divePoint.id : null;
+    var html = '', shown = 0;
+    for (var i = 0; i < DIVE_POINTS.length; i++) {
+      var p = DIVE_POINTS[i];
+      if (zone !== 'all' && p.zone !== zone) continue;
+      shown++;
+      html += '<button class="dpt-item lv-' + escHtml(p.levelClass) + (activeId === p.id ? ' active' : '') + '" data-id="' + escHtml(p.id) + '" data-zone="' + escHtml(p.zone) + '">' +
+        '<span class="dpt-dot" aria-hidden="true"></span><span class="dpt-name">' + escHtml(p.name) + '</span>' +
+        '<span class="dpt-meta">' + escHtml(p.depth) + ' · ' + escHtml(p.level) + '</span><span class="dchev">›</span></button>';
+    }
+    divePtsList.innerHTML = html;
+    if (divePtsNote) divePtsNote.textContent = (zone === 'all' ? DIVE_POINTS.length : shown) + '곳 · 탭하면 이동';
+    if (diveZoneChips) {
+      var chips = diveZoneChips.querySelectorAll('.dzchip');
+      for (var c = 0; c < chips.length; c++) chips[c].classList.toggle('active', chips[c].dataset.zone === zone);
     }
   }
 
@@ -894,7 +1088,7 @@
       center: [33.36, 126.53],
       zoom: 10,
       minZoom: 3,
-      maxZoom: 13,
+      maxZoom: 15,
       zoomSnap: 0.25,
       zoomDelta: 0.5,
       worldCopyJump: true,
@@ -917,6 +1111,7 @@
     map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
     map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
     map.createPane('isobarPane'); map.getPane('isobarPane').style.zIndex = 320; map.getPane('isobarPane').style.pointerEvents = 'none';
+    map.createPane('diveptPane'); map.getPane('diveptPane').style.zIndex = 460;
 
     /* Windy-style Outdoor detail map at zoom >= 12: free OpenStreetMap tiles (roads, terrain, Korean town labels).
        Added to the map only while detailMode is on, so no OSM tile requests happen at wide zoom. */
@@ -965,13 +1160,15 @@
 
     pickMarker = L.circleMarker([33.36, 126.53], { radius: 7, color: '#ffffff', weight: 2.5, fillColor: '#38d5ff', fillOpacity: 0.95, interactive: false, pane: 'markerPane' });
 
+    initDivePoints();
+
     map.on('movestart zoomstart', function () {
       isMapMoving = true;
       suspendCanvasLayers();
     });
     map.on('move zoom', function () {
       positionCanvases();
-      if (!isMapMoving) { scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); }
+      if (!isMapMoving) { scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); scheduleDivePointLayout(); }
     });
     map.on('moveend zoomend', function () {
       setZoomFar();
@@ -980,7 +1177,7 @@
         resumeCanvasLayers();
       }
       positionCanvases();
-      scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout();
+      scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); scheduleDivePointLayout();
       if (data && state.mapReady) scheduleViewLoad(900);
     });
     map.on('click', function (e) { openCoordDetail(e.latlng.lat, e.latlng.lng, null); });
@@ -1004,7 +1201,14 @@
       parseKhoaTide: parseKhoaTide,
       hasKhoaKey: function () { return !!getKhoaKey(); },
       khoaCacheSize: function () { return khoaCache.size; },
-      openCoordDetail: openCoordDetail
+      openCoordDetail: openCoordDetail,
+      openDivePointDetail: openDivePointDetail,
+      jumpToDivePoint: jumpToDivePoint,
+      toggleDivePoints: toggleDivePoints,
+      divePointById: divePointById,
+      get divePoints() { return DIVE_POINTS; },
+      get diveMarkers() { return diveMarkers; },
+      get diveLayout() { return lastDiveLayout; }
     };
   }
 
@@ -1035,6 +1239,7 @@
     var far = z < 7.25;
     map.getContainer().classList.toggle('zoomfar', far);
     updateDetailMode(z >= 12);
+    updateDivePointMode();
   }
 
   function positionCanvases() {
@@ -2131,7 +2336,7 @@
     badges = [];
     placeEntries.forEach(function (pl, idx) {
       var place = pl.place;
-      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge" data-i="' + idx + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
+      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge ' + (place.kind === 'jeju' ? 'jw-badge-jeju' : 'jw-badge-city') + '" data-i="' + idx + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
       var m = L.marker([place.lat, place.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, zIndexOffset: Math.round(600 - place.prio * 15) });
       m.on('click', function (e) { if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent); openPlaceDetail(place.id); });
       m.addTo(map);
@@ -2692,6 +2897,7 @@
     if (!drawer) return;
     updateDrawerUI();
     updateKhoaUI();
+    renderDivePtsList();
     drawer.classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
     drawerBackdrop.hidden = false;
@@ -2708,6 +2914,8 @@
    * ========================================================= */
   function setDetail(d) {
     state.detail = d;
+    markActiveDivePoint(d && d.divePoint ? d.divePoint.id : null);
+    if (divePtsList) renderDivePtsList();
     if (!d || d.placeId) {
       /* closing the sheet or switching to a named place cancels any in-flight single-point request */
       if (pointAbort) { try { pointAbort.abort(); } catch (e) {} pointAbort = null; }
@@ -2924,16 +3132,19 @@
     });
   }
 
-  function openCoordDetail(lat, lon, preferredName) {
+  function openCoordDetail(lat, lon, preferredName, divePoint) {
     if (!data) return;
     stopPlay(); stopRadarPlay();
-    var near = -1, best = 1e9;
-    for (var i = 0; i < CATALOG.length; i++) {
-      var dd = haversine(lat, lon, CATALOG[i].lat, CATALOG[i].lon);
-      if (dd < best) { best = dd; near = i; }
+    if (!divePoint) {
+      var near = -1, best = 1e9;
+      for (var i = 0; i < CATALOG.length; i++) {
+        var dd = haversine(lat, lon, CATALOG[i].lat, CATALOG[i].lon);
+        if (dd < best) { best = dd; near = i; }
+      }
+      if (near >= 0 && best < 1.6 && placeById(CATALOG[near].id)) { openPlaceDetail(CATALOG[near].id); return; }
     }
-    if (near >= 0 && best < 1.6 && placeById(CATALOG[near].id)) { openPlaceDetail(CATALOG[near].id); return; }
     markActiveBadge(null);
+    markActiveDivePoint(divePoint ? divePoint.id : null);
 
     var key = lat.toFixed(4) + ',' + lon.toFixed(4);
     if (pointAbort) { try { pointAbort.abort(); } catch (e) {} pointAbort = null; }
@@ -2945,6 +3156,7 @@
     var interp = interpolatePointDetail(lat, lon);
     var base = {
       name: preferredName || '선택한 위치', lat: lat, lon: lon, placeId: null, kind: 'custom',
+      divePoint: divePoint || null,
       loading: !interp, error: null,
       fc: interp ? interp.fc : null, ma: interp ? interp.ma : null, times: interp ? interp.times : null,
       interpolated: !!interp, pointLoaded: false, ensState: 'idle'
@@ -2990,6 +3202,25 @@
       if (d.fc) { d.error = null; d.pointFailed = true; renderDetail(false); }
       else { d.error = '이 위치의 예보를 불러오지 못했습니다. 잠시 후 다시 눌러 주세요.'; renderDetail(true); }
     });
+  }
+
+  function openDivePointDetail(id) {
+    if (!data) return;
+    var dp = divePointById(id);
+    if (!dp) return;
+    openCoordDetail(dp.lat, dp.lon, dp.name, dp);
+  }
+
+  function jumpToDivePoint(id) {
+    var dp = divePointById(id);
+    if (!dp || !map) return;
+    closeSearch(); closeDrawer();
+    stopPlay(); stopRadarPlay();
+    if (state.radarOn) exitRadar();
+    var z = Math.max(map.getZoom(), 13);
+    map.flyTo([dp.lat, dp.lon], z, { duration: 0.9 });
+    openDivePointDetail(id);
+    if (state.detail && state.detail.divePoint) renderDivePtsList();
   }
 
   function alignFcTo(h, targetTimes) {
@@ -3069,8 +3300,23 @@
     shName.textContent = d.name;
     var coordTxt = Math.abs(d.lat).toFixed(2) + '°' + (d.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(d.lon).toFixed(2) + '°' + (d.lon >= 0 ? 'E' : 'W');
     if (d.loading) shSub.textContent = coordTxt + ' · 불러오는 중…';
+    else if (d.divePoint) shSub.textContent = coordTxt + ' · 세부 다이빙 포인트';
     else if (d.placeId) shSub.textContent = coordTxt + (d.kind === 'jeju' ? ' · 제주 주요 지점' : ' · 주요 도시');
     else shSub.textContent = coordTxt + ' · 지도에서 선택한 위치';
+    if (shMeta) {
+      if (d.divePoint) {
+        var dpMeta = d.divePoint;
+        shMeta.hidden = false;
+        shMeta.innerHTML = '<span class="mchip">' + escHtml(dpMeta.area) + '</span>' +
+          '<span class="mchip">수심 ' + escHtml(dpMeta.depth) + '</span>' +
+          '<span class="mchip lv-' + escHtml(dpMeta.levelClass) + '">' + escHtml(dpMeta.level) + '</span>' +
+          '<span class="mchip entry">' + escHtml(dpMeta.entry) + ' 입수</span>' +
+          (dpMeta.note ? '<span class="mchip">' + escHtml(dpMeta.note) + '</span>' : '');
+      } else {
+        shMeta.hidden = true;
+        shMeta.innerHTML = '';
+      }
+    }
 
     var stabs = sheetTabsEl.querySelectorAll('.stab');
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
@@ -3270,12 +3516,47 @@
     var u = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(name) + '&count=8&language=ko&format=json';
     return fetchJson(u, 15000).then(function (j) { return (j && j.results) || []; }, function () { return []; });
   }
+  function diveSearchMatches(q) {
+    var qq = String(q || '').replace(/\s+/g, '').toLowerCase();
+    if (!qq) return [];
+    var out = [];
+    for (var i = 0; i < DIVE_POINTS.length; i++) {
+      var p = DIVE_POINTS[i];
+      var hay = (p.name + ' ' + p.label + ' ' + p.area + ' ' + p.zone).replace(/\s+/g, '').toLowerCase();
+      if (hay.indexOf(qq) === -1) continue;
+      var nm = p.name.replace(/\s+/g, '').toLowerCase();
+      var lb = p.label.replace(/\s+/g, '').toLowerCase();
+      var score = (nm.indexOf(qq) === 0) ? 0 : ((lb.indexOf(qq) === 0) ? 1 : 2);
+      out.push({ kind: 'divept', id: p.id, score: score, idx: i });
+    }
+    out.sort(function (a, b) { return a.score - b.score || a.idx - b.idx; });
+    return out;
+  }
+  function renderSearchAll(local, remote) {
+    var rows = [], i;
+    for (i = 0; i < local.length; i++) {
+      var p = divePointById(local[i].id);
+      if (!p) continue;
+      rows.push({ kind: 'divept', id: p.id, name: p.name, sub: p.area + ' · ' + p.depth + ' · ' + p.level + ' · ' + p.entry });
+    }
+    for (i = 0; i < remote.length; i++) {
+      var r = remote[i];
+      var sub = [(r.admin1 && r.admin1 !== r.name ? r.admin1 : ''), r.country || r.country_code || ''].filter(Boolean).join(' · ');
+      rows.push({ kind: 'geo', lat: +r.latitude, lon: +r.longitude, name: r.name, sub: sub });
+    }
+    searchResults._results = rows;
+    searchResults.innerHTML = rows.map(function (r2, idx) {
+      var icon = r2.kind === 'divept' ? '🤿' : '📍';
+      return '<button class="srow' + (r2.kind === 'divept' ? ' srow-dive' : '') + '" data-i="' + idx + '"><span class="si2">' + icon + '</span><span class="st1"><b>' + escHtml(r2.name) + '</b><span>' + escHtml(r2.sub) + '</span></span><span class="dchev">›</span></button>';
+    }).join('');
+  }
   function doSearch(q) {
     q = (q || '').trim();
     var seq = ++searchSeq;
     if (!q) { searchResults.innerHTML = ''; searchStatus.textContent = ''; searchResults._results = []; return; }
-    searchStatus.textContent = '검색 중…';
-    searchResults.innerHTML = '';
+    var local = diveSearchMatches(q);
+    renderSearchAll(local, []);
+    searchStatus.textContent = local.length ? ('다이빙 포인트 ' + local.length + '곳 · 다른 위치도 찾는 중…') : '검색 중…';
     var alias = GEO_ALIASES[q];
     var queries = [q];
     if (alias && alias.toLowerCase() !== q.toLowerCase()) queries.push(alias);
@@ -3294,14 +3575,13 @@
         if (ha !== hb) return hb - ha;
         return (b.population || 0) - (a.population || 0);
       });
-      if (!merged.length) { searchStatus.textContent = '검색 결과가 없습니다. 다른 이름(영문 등)으로 시도해 보세요.'; searchResults._results = []; return; }
-      var top = merged.slice(0, 10);
-      searchResults._results = top;
-      searchStatus.textContent = top.length + '곳을 찾았습니다';
-      searchResults.innerHTML = top.map(function (r, i) {
-        var sub = [(r.admin1 && r.admin1 !== r.name ? r.admin1 : ''), r.country || r.country_code || ''].filter(Boolean).join(' · ');
-        return '<button class="srow" data-i="' + i + '"><span class="si2">📍</span><span class="st1"><b>' + escHtml(r.name) + '</b><span>' + escHtml(sub) + '</span></span><span class="dchev">›</span></button>';
-      }).join('');
+      var remote = merged.slice(0, 10);
+      renderSearchAll(local, remote);
+      if (!local.length && !remote.length) { searchStatus.textContent = '검색 결과가 없습니다. 다른 이름(영문 등)으로 시도해 보세요.'; return; }
+      var parts = [];
+      if (local.length) parts.push('다이빙 포인트 ' + local.length + '곳');
+      if (remote.length) parts.push('지역 ' + remote.length + '곳');
+      searchStatus.textContent = parts.join(' · ') + '을 찾았습니다';
     });
   }
   function renderFavs() {
@@ -3426,10 +3706,23 @@
 
     /* drawer */
     menuBtn.addEventListener('click', openDrawer);
+    if (divePtsBtn) divePtsBtn.addEventListener('click', function () { toggleDivePoints(); });
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
     drawerRadar.addEventListener('click', function () { closeDrawer(); enterRadar(); });
     drawer.addEventListener('click', function (e) {
+      var zchip = e.target.closest('.dzchip');
+      if (zchip) {
+        state.diveZone = zchip.dataset.zone || 'all';
+        renderDivePtsList();
+        return;
+      }
+      var dpt = e.target.closest('.dpt-item');
+      if (dpt) {
+        var dpid = dpt.dataset.id;
+        if (dpid) jumpToDivePoint(dpid);
+        return;
+      }
       var ditem = e.target.closest('.ditem');
       if (ditem) {
         var pid = ditem.dataset.place;
@@ -3495,7 +3788,9 @@
       var row = e.target.closest('.srow');
       if (!row) return;
       var r = (searchResults._results || [])[+row.dataset.i];
-      if (r) jumpTo(+r.latitude, +r.longitude, r.name);
+      if (!r) return;
+      if (r.kind === 'divept') jumpToDivePoint(r.id);
+      else jumpTo(r.lat, r.lon, r.name);
     });
     favList.addEventListener('click', function (e) {
       var del = e.target.closest('.sdel');
@@ -3519,10 +3814,11 @@
         updateLayoutVars();
         resizeCanvases();
         scheduleBadgeLayout();
+        scheduleDivePointLayout();
       }, 120);
     });
     window.addEventListener('orientationchange', function () {
-      setTimeout(function () { updateLayoutVars(); resizeCanvases(); scheduleBadgeLayout(); }, 350);
+      setTimeout(function () { updateLayoutVars(); resizeCanvases(); scheduleBadgeLayout(); scheduleDivePointLayout(); }, 350);
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
@@ -3543,7 +3839,8 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shTide = $('shTide');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shMeta = $('shMeta'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shTide = $('shTide');
+    divePtsBtn = $('divePtsBtn'); divePtsSec = $('divePtsSec'); divePtsList = $('divePtsList'); divePtsNote = $('divePtsNote'); diveZoneChips = $('diveZoneChips');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
     timeMain = $('timeMain'); timeSub = $('timeSub'); dockNow = $('dockNow');
     hourSlider = $('hourSlider'); dayPills = $('dayPills'); playBtn = $('playBtn');
@@ -3564,9 +3861,11 @@
     updateKhoaUI();
     initMap();
     buildDrawerChips();
+    renderDivePtsList();
     bindUI();
     updateLayoutVars();
     fitJeju();
+    updateDivePointMode();
     loadView(true, false);
     startParticlesLoop();
   }
