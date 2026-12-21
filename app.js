@@ -21,6 +21,11 @@
   var AQ_HOURLY = 'pm10,pm2_5';
   var FC_KEYS = ['ws', 'wd', 'wg', 't2', 'pr', 'pp', 'cc', 'msl', 'ws850', 'wd850', 'ws500', 'wd500'];
   var GRID_ROWS = 4, GRID_COLS = 5; // dynamic viewport grid: 4×5 = 20 points
+  var VIEW_DEBOUNCE_MS = 320;        /* moveend/zoomend 뒤 새 뷰포트 격자를 받기까지의 디바운스 (기존 900ms) */
+  var HEAT_FEATHER = 0.12;           /* 히트맵 가장자리 페더링: 격자 폭의 12% 여백 동안 alpha 1→0 */
+  var HEAT_FEATHER_VIEW_MIN = 0.06;  /* 화면이 격자보다 훨씬 넓을 때(축소 직후) 최소 페더링 = 화면 폭의 6% */
+  var WIDE_TTL = 15 * 60 * 1000;     /* 동아시아 배경 저해상도 격자 캐시 15분 */
+  var WIDE_BOUNDS = { south: 24.0, north: 44.0, west: 116.0, east: 142.0 }; /* 한반도·일본·중국 동부·대만·오키나와 5×4 = 20점 */
 
   var DOW = ['일', '월', '화', '수', '목', '금', '토'];
   var COMPASS8 = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
@@ -175,6 +180,9 @@
   var pointCache = new Map();
   var viewCache = new Map(); // sig → { stamp, fc, ma, aq } (viewport grid responses, TTL 15분)
   var VIEW_CACHE_TTL = 15 * 60 * 1000;
+  var wideData = null, wideStamp = 0, wideLoading = false, wideAbort = null, widePromise = null, wideArmed = false;
+  var wideFieldCache = new Map();
+  var provSig = '';
   var viewAbort = null, ensAbort = null, pointAbort = null, pointSeq = 0;
   var isMapMoving = false;
   var viewTimer = null, viewSeq = 0, ensTimer = null, viewReadySeq = 0;
@@ -1345,7 +1353,11 @@
       }
       positionCanvases();
       scheduleHeat(); scheduleIsobar(); scheduleBadgeLayout(); scheduleDivePointLayout();
-      if (data && state.mapReady) scheduleViewLoad(900);
+      if (data && state.mapReady) {
+        /* 새 뷰포트 데이터가 오기 전이라도 화면에 보여야 할 도시 배지를 먼저 띄운다 */
+        syncProvisionalBadges();
+        scheduleViewLoad(VIEW_DEBOUNCE_MS);
+      }
     });
     map.on('click', function (e) {
       /* 세부 다이빙 포인트가 보일 때는 주요 지점(범섬 등)보다 세부 포인트를 항상 우선 연다 */
@@ -1362,6 +1374,10 @@
       get detailMode() { return detailMode; },
       get layers() { return { base: baseLayer, osm: osmLayer, radar: radarLayer }; },
       get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
+      get wideReady() { return wideIsFresh(); },
+      get wideData() { return wideData; },
+      get provBadges() { var o = []; for (var pi = 0; pi < badges.length; pi++) if (badges[pi].prov) o.push(badges[pi].place.id); return o; },
+      get viewDebounceMs() { return VIEW_DEBOUNCE_MS; },
       get viewCacheSize() { return viewCache.size; },
       get particleCount() { return particles.length; },
       diveEvaluate: diveEvaluate,
@@ -1792,7 +1808,7 @@
 
   function scheduleViewLoad(delay) {
     clearTimeout(viewTimer);
-    viewTimer = setTimeout(function () { loadView(false, false); }, delay == null ? 900 : delay);
+    viewTimer = setTimeout(function () { loadView(false, false); }, delay == null ? VIEW_DEBOUNCE_MS : delay);
   }
 
   function setViewLoading(on) {
@@ -1896,6 +1912,8 @@
     clearTimeout(ensTimer);
     if (ensAbort) { try { ensAbort.abort(); } catch (e) {} ensAbort = null; }
     if (viewAbort) { try { viewAbort.abort(); } catch (e) {} viewAbort = null; }
+    /* 축소·이동으로 새 격자를 받는 동안 예전 격자 바깥을 채울 동아시아 배경 격자가 없으면 지금이라도 받아 둔다 */
+    if (!wideIsFresh() && !wideLoading) ensureWideGrid(false);
 
     /* 15-minute in-memory cache of viewport grid responses keyed by rounded bounds signature. */
     var cached = force ? null : viewCacheGet(v.sig);
@@ -1999,6 +2017,11 @@
     clearTimeout(ensTimer);
     var cur = data;
     ensTimer = setTimeout(function () { if (data === cur) loadEnsemble(!!forceEns); }, isInitial ? 400 : 1200);
+    /* 앱 시작 후 여유 시점(앙상블 요청과 겹치지 않게 1.6초 뒤)에 동아시아 배경 격자를 미리 받아 둔다 */
+    if (isInitial && !wideArmed) {
+      wideArmed = true;
+      setTimeout(function () { if (!wideIsFresh() && !wideLoading) ensureWideGrid(false); }, 1600);
+    }
   }
 
   /* =========================================================
@@ -2181,13 +2204,143 @@
   }
 
   /* =========================================================
+   *  동아시아 배경 저해상도 격자 (축소 순간 빈 틈·십자 경계선 방지)
+   *  - 앱 시작 후 여유 시점(또는 첫 축소 시)에 5×4=20점을 1회 받아 15분 캐시
+   *  - 현재 뷰포트 격자(제주 등) 바깥 영역은 이 격자로 부드럽게 채우고,
+   *    현재 격자 가장자리는 12% 페더링으로 투명하게 이어 준다.
+   *  - 축소 직후 새 뷰포트 데이터가 오기 전에도 주요 도시 배지가
+   *    서귀포·제주시만 남지 않도록, 아직 없는 지점은 이 격자값(또는 …)으로
+   *    임시 배지(provisional)를 즉시 띄운다.
+   * ========================================================= */
+  function wideViewSpec() {
+    var lats = [], lons = [], i;
+    for (i = 0; i < GRID_ROWS; i++) lats.push(round4(WIDE_BOUNDS.south + (WIDE_BOUNDS.north - WIDE_BOUNDS.south) * i / (GRID_ROWS - 1)));
+    for (i = 0; i < GRID_COLS; i++) lons.push(round4(WIDE_BOUNDS.west + (WIDE_BOUNDS.east - WIDE_BOUNDS.west) * i / (GRID_COLS - 1)));
+    var coords = [];
+    for (var a = 0; a < GRID_ROWS; a++) for (var b = 0; b < GRID_COLS; b++) coords.push({ lat: lats[a], lon: lons[b] });
+    return { lats: lats, lons: lons, nlat: GRID_ROWS, nlon: GRID_COLS, gridN: coords.length, coords: coords, places: [], sig: 'wide-east-asia', bounds: WIDE_BOUNDS, cover: WIDE_BOUNDS };
+  }
+  function wideIsFresh() { return !!wideData && (Date.now() - wideStamp) < WIDE_TTL; }
+  function ensureWideGrid(force) {
+    if (!force && wideIsFresh()) return Promise.resolve(wideData);
+    if (wideLoading && widePromise) return widePromise;
+    var v = wideViewSpec();
+    var ctl = new AbortController();
+    wideAbort = ctl;
+    wideLoading = true;
+    var reqs = [
+      fetchJson(forecastUrl(v.coords), 40000, ctl.signal),
+      fetchJson(marineUrl(v.coords), 40000, ctl.signal),
+      fetchJson(airQualityUrl(v.coords), 30000, ctl.signal)
+    ];
+    widePromise = allSettled(reqs).then(function (res) {
+      wideLoading = false; widePromise = null;
+      if (wideAbort === ctl) wideAbort = null;
+      if (ctl.signal.aborted) return wideData;
+      var fcRes = res[0], maRes = res[1], aqRes = res[2];
+      if (!fcRes.ok) throw fcRes.reason || new Error('wide forecast failed');
+      var nd = buildViewData(fcRes.value, maRes.ok ? maRes.value : null, aqRes.ok ? aqRes.value : null, v);
+      nd.ensStatus = 'wide';
+      wideData = nd; wideStamp = Date.now();
+      wideFieldCache.clear();
+      onWideDataReady();
+      return nd;
+    }).catch(function (err) {
+      wideLoading = false; widePromise = null;
+      if (wideAbort === ctl) wideAbort = null;
+      if (ctl.signal.aborted) return null;
+      console.warn('wide background grid failed', err);
+      return null;
+    });
+    return widePromise;
+  }
+  function onWideDataReady() {
+    if (!map) return;
+    if (!state.radarOn) scheduleHeat();
+    /* 임시 배지가 떠 있으면 광역 격자값으로 즉시 채운다 */
+    for (var i = 0; i < badges.length; i++) {
+      if (badges[i].prov) { updateBadges(); break; }
+    }
+  }
+  function buildFieldFromNd(nd, getter, minValid) {
+    if (!nd) return null;
+    var gn = nd.gridN, values = new Float32Array(gn), valid = 0, i, v;
+    for (i = 0; i < gn; i++) {
+      v = getter(nd.points[i], i);
+      values[i] = v;
+      if (v === v) valid++;
+    }
+    if (valid < (minValid == null ? 2 : minValid)) return null;
+    return { values: values, grid: { lats: nd.gridLats, lons: nd.gridLons, nlat: nd.nlat, nlon: nd.nlon } };
+  }
+  function maIndexFor(nd, hour) {
+    if (!nd || !nd.ma || !nd._maMap) return -1;
+    var t = nd.times[hour];
+    var i = nd._maMap.get(t);
+    return i === undefined ? -1 : i;
+  }
+  function aqIndexFor(nd, hour) {
+    if (!nd || !nd.aq || !nd._aqMap) return -1;
+    var t = nd.times[hour];
+    var i = nd._aqMap.get(t);
+    return i === undefined ? -1 : i;
+  }
+  function wideFieldFor(varKey, hour) {
+    if (!wideData || hour == null) return null;
+    var ck = 'wide|' + varKey + '|' + state.alt + '|' + hour;
+    if (wideFieldCache.has(ck)) return wideFieldCache.get(ck);
+    var vdef = VARS[varKey], out = null;
+    if (vdef.src === 'fc') {
+      var keys = fcFieldKeys(varKey);
+      if (keys) out = buildFieldFromNd(wideData, function (pt) {
+        if (varKey === 'precip_acc') return accSum(pt.pr, hour);
+        var arr = pt[keys.key]; return arr ? arr[hour] : NaN;
+      }, 2);
+    } else if (vdef.src === 'ma') {
+      var mi = maIndexFor(wideData, hour);
+      if (mi >= 0 && wideData.ma) out = buildFieldFromNd(wideData, function (pt, i) { var mp = wideData.ma.points[i]; return mp ? mp[vdef.key][mi] : NaN; }, 2);
+    } else if (vdef.src === 'aq') {
+      var qi = aqIndexFor(wideData, hour);
+      if (qi >= 0 && wideData.aq) out = buildFieldFromNd(wideData, function (pt, i) { var ap = wideData.aq.points[i]; return ap ? ap[vdef.key][qi] : NaN; }, 2);
+    }
+    if (wideFieldCache.size > 160) wideFieldCache.clear();
+    wideFieldCache.set(ck, out);
+    return out;
+  }
+  function wideDirAt(varKey, lat, lon, hour) {
+    if (!wideData) return null;
+    var vdef = VARS[varKey];
+    var dirKey = vdef.dirKey || null, src = vdef.src;
+    if (varKey === 'wind_speed') { var a = ALT_INFO[state.alt] || ALT_INFO['10m']; dirKey = a.wd; src = 'fc'; }
+    else if (varKey === 'wind_gust') { if (state.alt !== '10m') return null; dirKey = 'wd'; src = 'fc'; }
+    if (!dirKey) return null;
+    var ck = 'wdir|' + src + '|' + dirKey + '|' + hour;
+    var f;
+    if (wideFieldCache.has(ck)) f = wideFieldCache.get(ck);
+    else {
+      if (src === 'ma') {
+        var mi = maIndexFor(wideData, hour);
+        f = (mi >= 0 && wideData.ma) ? buildFieldFromNd(wideData, function (pt, i) { var mp = wideData.ma.points[i]; return mp ? mp[dirKey][mi] : NaN; }, 2) : null;
+      } else {
+        f = buildFieldFromNd(wideData, function (pt) { var arr = pt[dirKey]; return arr ? arr[hour] : NaN; }, 2);
+      }
+      if (wideFieldCache.size > 160) wideFieldCache.clear();
+      wideFieldCache.set(ck, f);
+    }
+    if (!f) return null;
+    var dv = sampleFieldAt(f, lat, lon);
+    return dv === dv ? dv : null;
+  }
+
+  /* =========================================================
    *  Field sampling (dynamic grid)
    * ========================================================= */
-  function fcFieldKeys(varKey) {
+  function fcFieldKeys(varKey, alt) {
     var vdef = VARS[varKey];
-    if (varKey === 'wind_speed') { var a = ALT_INFO[state.alt] || ALT_INFO['10m']; return { key: a.ws, dirKey: a.wd }; }
-    if (varKey === 'wind_gust') { if (state.alt !== '10m') return null; return { key: 'wg', dirKey: 'wd' }; }
-    if (varKey === 'precip_acc') return { key: 'pr', dirKey: null };
+    var al = alt || state.alt;
+    if (varKey === 'wind_speed') { var a = ALT_INFO[al] || ALT_INFO['10m']; return { key: a.ws, dirKey: a.wd }; }
+    if (varKey === 'wind_gust') { if (al !== '10m') return null; return { key: 'wg', dirKey: 'wd' }; }
+    if (varKey === 'precip_acc') { return { key: 'pr', dirKey: null }; }
     return { key: vdef.key, dirKey: vdef.dirKey || null };
   }
 
@@ -2323,6 +2476,55 @@
     ctx.closePath();
   }
 
+  /* 격자 하나의 픽셀별 샘플링 좌표와 가장자리 페더링 계수(0..1)를 준비한다.
+     경계 안쪽은 1, 경계 밖으로 나가면 격자 폭의 12%(최소 화면 폭 6%) 여백 동안 1→0. */
+  function prepHeatLayer(g, cw, ch) {
+    var nlat = g.nlat, nlon = g.nlon;
+    var latBot = g.lats[0], latTop = g.lats[nlat - 1], lonLeft = g.lons[0], lonRight = g.lons[nlon - 1];
+    var fLat = Math.max((latTop - latBot) * HEAT_FEATHER, viewLatSpan * HEAT_FEATHER_VIEW_MIN, 1e-6);
+    var fLon = Math.max((lonRight - lonLeft) * HEAT_FEATHER, viewLonSpan * HEAT_FEATHER_VIEW_MIN, 1e-6);
+    var dLat = g.lats[1] - g.lats[0], dLon = g.lons[1] - g.lons[0];
+    var maxY = nlat - 1, maxX = nlon - 1;
+    var ry0 = new Int32Array(ch), ry1 = new Int32Array(ch), rty = new Float32Array(ch), rfy = new Float32Array(ch);
+    var cy0 = new Int32Array(cw), cy1 = new Int32Array(cw), ctxs = new Float32Array(cw), cfx = new Float32Array(cw);
+    var jj, ii;
+    for (jj = 0; jj < ch; jj++) {
+      var lat = rowLat[jj];
+      var fy = (lat - latBot) / dLat; fy = fy < 0 ? 0 : fy > maxY ? maxY : fy;
+      var y0 = Math.floor(fy);
+      ry0[jj] = y0; ry1[jj] = y0 + 1 <= maxY ? y0 + 1 : y0; rty[jj] = fy - y0;
+      var dy = lat > latTop ? (lat - latTop) / fLat : lat < latBot ? (latBot - lat) / fLat : 0;
+      var by = dy >= 1 ? 0 : 1 - dy;
+      rfy[jj] = by * by * (3 - 2 * by); /* smoothstep 1→0 */
+    }
+    for (ii = 0; ii < cw; ii++) {
+      var lon = colLon[ii];
+      var fx = (lon - lonLeft) / dLon; fx = fx < 0 ? 0 : fx > maxX ? maxX : fx;
+      var x0 = Math.floor(fx);
+      cy0[ii] = x0; cy1[ii] = x0 + 1 <= maxX ? x0 + 1 : x0; ctxs[ii] = fx - x0;
+      var dx = lon > lonRight ? (lon - lonRight) / fLon : lon < lonLeft ? (lonLeft - lon) / fLon : 0;
+      var bx = dx >= 1 ? 0 : 1 - dx;
+      cfx[ii] = bx * bx * (3 - 2 * bx);
+    }
+    return { nlon: nlon, values: null, ry0: ry0, ry1: ry1, rty: rty, rfy: rfy, cy0: cy0, cy1: cy1, ctxs: ctxs, cfx: cfx };
+  }
+  function bilinearHeatAt(L, i, j) {
+    var nlon = L.nlon, values = L.values;
+    var b0 = L.ry0[j] * nlon, b1 = L.ry1[j] * nlon;
+    var tx = L.ctxs[i], ty = L.rty[j], tx1 = 1 - tx, ty1 = 1 - ty;
+    var x0 = L.cy0[i], x1 = L.cy1[i];
+    var v00 = values[b0 + x0], v10 = values[b0 + x1], v01 = values[b1 + x0], v11 = values[b1 + x1];
+    if (v00 === v00 && v10 === v10 && v01 === v01 && v11 === v11) return (v00 * tx1 + v10 * tx) * ty1 + (v01 * tx1 + v11 * tx) * ty;
+    var s = 0, ws = 0, ww;
+    if (v00 === v00) { ww = tx1 * ty1; s += v00 * ww; ws += ww; }
+    if (v10 === v10) { ww = tx * ty1; s += v10 * ww; ws += ww; }
+    if (v01 === v01) { ww = tx1 * ty; s += v01 * ww; ws += ww; }
+    if (v11 === v11) { ww = tx * ty; s += v11 * ww; ws += ww; }
+    return ws > 0 ? s / ws : NaN;
+  }
+
+  var viewLatSpan = 1, viewLonSpan = 1;
+
   function drawHeat() {
     if (!data || !heatCanvas || !heatCtx) return;
     var size = map.getSize();
@@ -2342,9 +2544,8 @@
 
     var vdef = VARS[state.varKey];
     var field = getField(state.varKey, state.hour);
-    if (!field) return;
-    var values = field.values, g = field.grid;
-    var nlat = g.nlat, nlon = g.nlon;
+    var wfield = wideData ? wideFieldFor(state.varKey, state.hour) : null;
+    if (!field && !wfield) return;
 
     var step = 5;
     var cw = Math.max(2, Math.ceil(W / step)), ch = Math.max(2, Math.ceil(H / step));
@@ -2353,52 +2554,57 @@
     var j, i;
     for (j = 0; j < ch; j++) rowLat[j] = map.containerPointToLatLng([W / 2, (j + 0.5) * step]).lat;
     for (i = 0; i < cw; i++) colLon[i] = map.containerPointToLatLng([(i + 0.5) * step, H / 2]).lng;
+    viewLatSpan = Math.abs(rowLat[0] - rowLat[ch - 1]) || 1e-6;
+    viewLonSpan = Math.abs(colLon[cw - 1] - colLon[0]) || 1e-6;
+
+    var L = field ? prepHeatLayer(field.grid, cw, ch) : null;
+    if (L) L.values = field.values;
+    var Lw = wfield ? prepHeatLayer(wfield.grid, cw, ch) : null;
+    if (Lw) Lw.values = wfield.values;
 
     var img = heatOffCtx.createImageData(cw, ch);
     var buf = img.data;
     var lut = getLUT(state.varKey);
-    var lat0 = g.lats[0], lon0 = g.lons[0];
-    var dLat = g.lats[1] - g.lats[0], dLon = g.lons[1] - g.lons[0];
-    var maxY = nlat - 1, maxX = nlon - 1;
     var dom0 = vdef.domain[0], invSpan = 1 / (vdef.domain[1] - vdef.domain[0]);
-
-    var ry0 = new Int32Array(ch), ry1 = new Int32Array(ch), rty = new Float32Array(ch);
-    for (j = 0; j < ch; j++) {
-      var fy = (rowLat[j] - lat0) / dLat; fy = fy < 0 ? 0 : fy > maxY ? maxY : fy;
-      var y0 = Math.floor(fy);
-      ry0[j] = y0; ry1[j] = y0 + 1 <= maxY ? y0 + 1 : y0; rty[j] = fy - y0;
-    }
-    var cx0 = new Int32Array(cw), cx1 = new Int32Array(cw), ctxs = new Float32Array(cw);
-    for (i = 0; i < cw; i++) {
-      var fx = (colLon[i] - lon0) / dLon; fx = fx < 0 ? 0 : fx > maxX ? maxX : fx;
-      var x0 = Math.floor(fx);
-      cx0[i] = x0; cx1[i] = x0 + 1 <= maxX ? x0 + 1 : x0; ctxs[i] = fx - x0;
-    }
-
     var p = 0;
     for (j = 0; j < ch; j++) {
-      var base0 = ry0[j] * nlon, base1 = ry1[j] * nlon;
-      var ty = rty[j], ty1 = 1 - ty;
       for (i = 0; i < cw; i++) {
-        var tx = ctxs[i], tx1 = 1 - tx;
-        var v00 = values[base0 + cx0[i]], v10 = values[base0 + cx1[i]];
-        var v01 = values[base1 + cx0[i]], v11 = values[base1 + cx1[i]];
-        var val;
-        if (v00 === v00 && v10 === v10 && v01 === v01 && v11 === v11) {
-          val = (v00 * tx1 + v10 * tx) * ty1 + (v01 * tx1 + v11 * tx) * ty;
-        } else {
-          var s = 0, ws = 0, ww;
-          if (v00 === v00) { ww = tx1 * ty1; s += v00 * ww; ws += ww; }
-          if (v10 === v10) { ww = tx * ty1; s += v10 * ww; ws += ww; }
-          if (v01 === v01) { ww = tx1 * ty; s += v01 * ww; ws += ww; }
-          if (v11 === v11) { ww = tx * ty; s += v11 * ww; ws += ww; }
-          val = ws > 0 ? s / ws : NaN;
+        /* 1) 현재 뷰포트 격자 (경계 밖은 페더링으로 투명) */
+        var aL = 0, rL = 0, gL = 0, bL = 0;
+        if (L) {
+          var fl = L.cfx[i] < L.rfy[j] ? L.cfx[i] : L.rfy[j];
+          if (fl > 0) {
+            var valL = bilinearHeatAt(L, i, j);
+            if (valL === valL) {
+              var tL = (valL - dom0) * invSpan; tL = tL < 0 ? 0 : tL > 1 ? 1 : tL;
+              var kL = ((tL * 255) | 0) << 2;
+              rL = lut[kL]; gL = lut[kL + 1]; bL = lut[kL + 2]; aL = (lut[kL + 3] / 255) * fl;
+            }
+          }
         }
-        if (val === val) {
-          var t = (val - dom0) * invSpan;
-          t = t < 0 ? 0 : t > 1 ? 1 : t;
-          var k = ((t * 255) | 0) << 2;
-          buf[p] = lut[k]; buf[p + 1] = lut[k + 1]; buf[p + 2] = lut[k + 2]; buf[p + 3] = lut[k + 3];
+        /* 2) 동아시아 광역 배경 격자 (가장 아래 레이어) */
+        var aW = 0, rW = 0, gW = 0, bW = 0;
+        if (Lw) {
+          var fw = Lw.cfx[i] < Lw.rfy[j] ? Lw.cfx[i] : Lw.rfy[j];
+          if (fw > 0) {
+            var valW = bilinearHeatAt(Lw, i, j);
+            if (valW === valW) {
+              var tW = (valW - dom0) * invSpan; tW = tW < 0 ? 0 : tW > 1 ? 1 : tW;
+              var kW = ((tW * 255) | 0) << 2;
+              rW = lut[kW]; gW = lut[kW + 1]; bW = lut[kW + 2]; aW = (lut[kW + 3] / 255) * fw;
+            }
+          }
+        }
+        if (aL > 0 || aW > 0) {
+          /* 세부 격자를 위에, 광역 격자를 아래에 표준 alpha 합성 (경계 단절 없음) */
+          var outA = aL + aW * (1 - aL);
+          if (outA > 0) {
+            var wW = aW * (1 - aL);
+            buf[p] = Math.round((rL * aL + rW * wW) / outA);
+            buf[p + 1] = Math.round((gL * aL + gW * wW) / outA);
+            buf[p + 2] = Math.round((bL * aL + bW * wW) / outA);
+            buf[p + 3] = Math.round(outA * 255);
+          }
         }
         p += 4;
       }
@@ -2682,6 +2888,7 @@
   function setBadges(placeEntries) {
     badges.forEach(function (b) { if (map.hasLayer(b.marker)) map.removeLayer(b.marker); });
     badges = [];
+    provSig = '';
     placeEntries.forEach(function (pl, idx) {
       var place = pl.place;
       var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge ' + (place.kind === 'jeju' ? 'jw-badge-jeju' : 'jw-badge-city') + '" data-i="' + idx + '" data-place="' + place.id + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
@@ -2692,6 +2899,44 @@
       (function (id, elem) { elem.addEventListener('click', function (ev) { ev.stopPropagation(); openPlaceDetail(id); }); })(place.id, el);
       badges.push({ place: place, idx: idx, pIdx: pl.pIdx, marker: m, el: el, lastKey: '' });
     });
+  }
+
+  /* 축소·이동 직후 새 뷰포트 데이터가 오기 전까지, 화면에 보여야 할 지점 중
+     현재 data에 없는 곳은 동아시아 배경 격자값(없으면 …)으로 임시 배지로 바로 띄운다.
+     새 데이터가 도착하면 setBadges()가 임시 배지를 포함해 전부 실제 배지로 교체한다. */
+  function openProvisionalPlace(place) {
+    if (placeById(place.id)) openPlaceDetail(place.id);
+    else openCoordDetail(place.lat, place.lon, place.name, null);
+  }
+  function addProvisionalBadge(place) {
+    var idx = badges.length;
+    var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge jw-badge-prov ' + (place.kind === 'jeju' ? 'jw-badge-jeju' : 'jw-badge-city') + '" data-i="' + idx + '" data-place="' + place.id + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
+    var m = L.marker([place.lat, place.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, zIndexOffset: Math.round(600 - place.prio * 15) });
+    m.on('click', function (e) { if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent); openProvisionalPlace(place); });
+    m.addTo(map);
+    var el = m.getElement().querySelector('.jw-badge');
+    (function (p0, elem) { elem.addEventListener('click', function (ev) { ev.stopPropagation(); openProvisionalPlace(p0); }); })(place, el);
+    badges.push({ place: place, idx: idx, pIdx: -1, marker: m, el: el, lastKey: '', prov: true });
+  }
+  function syncProvisionalBadges() {
+    if (!map || !data) return;
+    var v = computeView();
+    var want = v.places.slice(), missing = [], i;
+    for (i = 0; i < want.length; i++) { if (!placeById(want[i].id)) missing.push(want[i]); }
+    missing.sort(function (a, b) { return a.prio - b.prio; });
+    var sig = missing.map(function (p) { return p.id; }).join(',');
+    if (sig === provSig) return;
+    provSig = sig;
+    var kept = [];
+    for (i = 0; i < badges.length; i++) {
+      var b = badges[i];
+      if (b.prov) { if (map.hasLayer(b.marker)) map.removeLayer(b.marker); }
+      else kept.push(b);
+    }
+    badges = kept;
+    for (i = 0; i < badges.length; i++) badges[i].idx = i;
+    for (i = 0; i < missing.length; i++) addProvisionalBadge(missing[i]);
+    updateBadges();
   }
   function placeById(id) {
     if (!data) return null;
@@ -2706,6 +2951,14 @@
     var vdef = VARS[varKey];
     var b = badges[idx];
     if (!b) return { raw: NaN, dir: null, fmt: fmtVar(varKey, NaN) };
+    if (b.prov) {
+      /* 임시 배지: 동아시아 배경 격자에서 보간한 값, 아직 안 받았으면 '…' */
+      if (!wideData) return { raw: NaN, dir: null, fmt: { n: '…', u: '' } };
+      var wf = wideFieldFor(varKey, hour);
+      var wraw = wf ? sampleFieldAt(wf, b.place.lat, b.place.lon) : NaN;
+      var wdir = wraw === wraw ? wideDirAt(varKey, b.place.lat, b.place.lon, hour) : null;
+      return { raw: wraw, dir: wdir, fmt: fmtVar(varKey, wraw) };
+    }
     var pIdx = b.pIdx;
     if (vdef.src === 'fc') {
       var keys = fcFieldKeys(varKey);
@@ -2745,7 +2998,7 @@
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
       var val = badgeValue(i, vk, hour);
-      var dive = (b.place.kind === 'jeju' && isSeaSpotPlace(b.place, data.ma ? data.ma.points[b.pIdx] : null))
+      var dive = (!b.prov && b.place.kind === 'jeju' && isSeaSpotPlace(b.place, data.ma ? data.ma.points[b.pIdx] : null))
         ? diveEvaluate(data.points[b.pIdx], data.ma ? data.ma.points[b.pIdx] : null, data.times, hour, { placeId: b.place.id, lat: b.place.lat, lon: b.place.lon })
         : null;
       var key = vk + '|' + state.alt + '|' + hour + '|' + state.units + '|' + val.fmt.n + '|' + (val.dir === val.dir ? Math.round(val.dir) : '-') + '|' + (dive ? dive.level : '');
