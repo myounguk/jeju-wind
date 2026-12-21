@@ -75,6 +75,10 @@ button:active { transform: scale(0.97); }
 .leaflet-tile-pane { filter: brightness(1.38) contrast(1.12); opacity: 1; }
 .leaflet-radar-pane img { filter: saturate(1.15) brightness(1.05); }
 .leaflet-container.zoomfar .geo-wrap { display: none; }
+/* 🏝️ 제주 전용 외곽선·지명은 제주 뷰(jeju-focus: zoom>=9 & 제주 영역)에서만 표시. 전국 뷰에서는 감춘다 */
+.leaflet-container:not(.jeju-focus) .leaflet-coast-pane { display: none !important; }
+.leaflet-container:not(.jeju-focus) .geo-wrap { display: none !important; }
+.leaflet-container.korea-view .jw-badge.korea-hide { display: none !important; }
 /* Zoom >= 12 detail mode: bright OpenStreetMap layer fades in, dark base fades out, heatmap softens so roads/labels stay crisp */
 .leaflet-tile-pane .leaflet-layer,
 .leaflet-detail-pane .leaflet-layer { transition: opacity 0.25s ease; }
@@ -391,7 +395,8 @@ button:active { transform: scale(0.97); }
 /* ---------- Map point badges ---------- */
 .jw-badge {
   position: absolute;
-  transform: translate(-50%, calc(-100% - 8px));
+  /* --bdx/--bdy: 전국 뷰에서 겹침을 피해 좌우·위로 옮긴 오프셋(리더선은 --blen/--brot) */
+  transform: translate(calc(-50% + var(--bdx, 0px)), calc(-100% - 8px - var(--bdy, 0px)));
   display: flex;
   align-items: center;
   gap: 3px;
@@ -434,11 +439,20 @@ button:active { transform: scale(0.97); }
   left: 50%;
   top: 100%;
   width: 2px;
-  height: 6px;
-  transform: translateX(-50%);
+  height: var(--blen, 6px);
+  transform: translateX(-50%) rotate(var(--brot, 0deg));
+  transform-origin: top center;
   background: linear-gradient(180deg, rgba(127, 227, 255, 0.9), rgba(127, 227, 255, 0.15));
 }
 .jw-badge.hidden-badge { display: none; }
+/* 🇰🇷 전국 뷰: 촘촘한 주요 도시 배지가 고르게 보이도록 소형화(이름 + 값만, 단위·화살표는 생략) */
+.leaflet-container.korea-view .jw-badge { padding: 2px 5px; gap: 3px; border-radius: 8px; font-size: 10px; }
+.leaflet-container.korea-view .jw-badge .b-name { font-size: 9.5px; }
+.leaflet-container.korea-view .jw-badge .b-val { font-size: 11px; }
+.leaflet-container.korea-view .jw-badge .b-unit,
+.leaflet-container.korea-view .jw-badge .b-arrow { display: none; }
+.leaflet-container.korea-view .jw-badge .b-dot { width: 5px; height: 5px; }
+.leaflet-container.korea-view .jw-badge .b-dive { width: 6px; height: 6px; }
 .leaflet-marker-icon.badge-wrap { background: transparent; border: none; }
 
 /* ---------- Detail sheet ---------- */
@@ -1093,7 +1107,9 @@ button:active { transform: scale(0.97); }
 }
 
 /* ---------- 🗺️ 서귀포 세부 다이빙 포인트 (zoom >= 12.5 / toggle) ---------- */
-.sub-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.sub-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+.region-seg { flex: 0 0 auto; }
+.region-seg button { padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .divept-toggle { display: inline-flex; align-items: center; gap: 3px; }
 .divept-toggle.active {
   background: rgba(56, 213, 255, 0.22);
@@ -1192,9 +1208,10 @@ button:active { transform: scale(0.97); }
 
 /* ---------- ☀️ Light theme: 밝은 지도 + 화이트/아이보리 글래스 + 진한 남색 텍스트 ---------- */
 html[data-theme="light"] {
-  --bg: #eef3f8;
-  --panel: rgba(255, 255, 255, 0.88);
-  --panel2: rgba(255, 255, 255, 0.97);
+  /* ☀️ 눈이 편한 쿨 오프화이트(순백 대신 rgba(241,245,249)) */
+  --bg: #e9eef4;
+  --panel: rgba(241, 245, 249, 0.92);
+  --panel2: rgba(243, 247, 251, 0.97);
   --line: rgba(24, 58, 104, 0.16);
   --line2: rgba(24, 58, 104, 0.30);
   --text: #0b1b33;
@@ -1204,13 +1221,13 @@ html[data-theme="light"] {
 }
 html[data-theme="light"] body { color: #0b1b33; }
 html[data-theme="light"] #map {
-  background: radial-gradient(ellipse at 50% 45%, #d6e3f0 0%, #e9f1f8 55%, #f4f8fc 100%);
+  background: radial-gradient(ellipse at 50% 45%, #dce6ef 0%, #e8eff5 55%, #eff4f8 100%);
 }
 html[data-theme="light"] .leaflet-container { background: #e9f0f7; }
 html[data-theme="light"] .leaflet-container a { color: #1d4e89; }
-/* ☀️ 라이트(야외 주간): 밝은 회색 Esri 지도 위에서도 육지/바다 경계와 도로·지명이 또렷하도록 대비·채도를 올린다 */
+/* ☀️ 라이트: 눈부심을 줄이되 육지/바다 경계·도로·지명은 또렷하도록 대비는 살리고 밝기·채도는 부드럽게 */
 html[data-theme="light"] .leaflet-container.theme-light .leaflet-tile-pane,
-html[data-theme="light"] .leaflet-tile-pane { filter: contrast(1.22) brightness(0.96) saturate(1.06); opacity: 1; }
+html[data-theme="light"] .leaflet-tile-pane { filter: contrast(1.16) brightness(0.94) saturate(0.94); opacity: 1; }
 html[data-theme="light"] .leaflet-detail-pane img { filter: saturate(0.94) contrast(1.03); }
 html[data-theme="light"] .leaflet-control-attribution {
   background: rgba(255, 255, 255, 0.82) !important; color: #3c5674 !important;
@@ -1235,7 +1252,7 @@ html[data-theme="light"] .icon-btn {
   background: var(--panel); border-color: var(--line); color: #17355a;
   box-shadow: 0 4px 14px rgba(20, 45, 80, 0.14);
 }
-html[data-theme="light"] .icon-btn:hover { background: rgba(255, 255, 255, 0.98); border-color: var(--line2); }
+html[data-theme="light"] .icon-btn:hover { background: rgba(246, 249, 252, 0.98); border-color: var(--line2); }
 html[data-theme="light"] .chip:not(.active) {
   background: var(--panel); border-color: var(--line); color: #1c3858;
   box-shadow: 0 3px 10px rgba(20, 45, 80, 0.12);
@@ -1243,22 +1260,22 @@ html[data-theme="light"] .chip:not(.active) {
 html[data-theme="light"] .chip:not(.active):hover { border-color: var(--line2); }
 html[data-theme="light"] .chip.active { color: #fff; }
 html[data-theme="light"] .subchip {
-  background: rgba(255, 255, 255, 0.82); border-color: rgba(24, 64, 118, 0.18); color: #2a4767;
+  background: rgba(241, 245, 249, 0.88); border-color: rgba(24, 64, 118, 0.18); color: #2a4767;
 }
 html[data-theme="light"] .subchip.active,
 html[data-theme="light"] .divept-toggle.active {
   background: rgba(10, 102, 194, 0.14); border-color: rgba(10, 102, 194, 0.65); color: #0b3b70;
   box-shadow: 0 0 0 1px rgba(10, 102, 194, 0.18);
 }
-html[data-theme="light"] .seg { background: rgba(255, 255, 255, 0.84); border-color: rgba(24, 64, 118, 0.2); }
+html[data-theme="light"] .seg { background: rgba(241, 245, 249, 0.90); border-color: rgba(24, 64, 118, 0.2); }
 html[data-theme="light"] .seg button { color: #3f5a78; }
 html[data-theme="light"] .seg button.active { color: #fff; }
 
 /* bottom dock */
 html[data-theme="light"] #dock {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.93), rgba(245, 249, 253, 0.98));
+  background: linear-gradient(180deg, rgba(241, 245, 249, 0.94), rgba(231, 237, 245, 0.98));
   border-top-color: rgba(24, 64, 118, 0.22);
-  box-shadow: 0 -8px 26px rgba(15, 40, 80, 0.22);
+  box-shadow: 0 -8px 26px rgba(15, 40, 80, 0.20);
 }
 html[data-theme="light"] .dock-now { color: #3c5674; }
 html[data-theme="light"] .dock-now b { color: #0b1b33; }
@@ -1286,7 +1303,7 @@ html[data-theme="light"] .legend-ticks span { color: #425c79; }
 
 /* map point badges */
 html[data-theme="light"] .jw-badge {
-  background: rgba(255, 255, 255, 0.96); border-color: rgba(18, 62, 122, 0.50); color: #08203c;
+  background: rgba(246, 249, 252, 0.96); border-color: rgba(18, 62, 122, 0.50); color: #08203c;
   box-shadow: 0 3px 12px rgba(15, 40, 80, 0.30), 0 0 0 1px rgba(255, 255, 255, 0.65);
 }
 html[data-theme="light"] .jw-badge:hover { border-color: rgba(10, 102, 194, 0.9); }
@@ -1308,7 +1325,7 @@ html[data-theme="light"] .geo-label.sea { color: rgba(18, 50, 88, 0.72); }
 
 /* detail sheet */
 html[data-theme="light"] .sheet {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.985), rgba(244, 248, 252, 0.995));
+  background: linear-gradient(180deg, rgba(244, 248, 251, 0.985), rgba(232, 238, 246, 0.995));
   border-color: var(--line2);
   box-shadow: 0 -14px 44px rgba(20, 45, 80, 0.22);
 }
@@ -1370,14 +1387,14 @@ html[data-theme="light"] .loader-card {
 }
 html[data-theme="light"] .spinner { border-color: rgba(15, 40, 80, 0.14); border-top-color: #1f7ae0; }
 html[data-theme="light"] .toast {
-  background: rgba(255, 255, 255, 0.97); border-color: var(--line2); color: #0b1b33;
+  background: rgba(243, 247, 250, 0.97); border-color: var(--line2); color: #0b1b33;
   box-shadow: 0 8px 22px rgba(20, 45, 80, 0.22);
 }
 
 /* drawer */
 html[data-theme="light"] .drawer-backdrop { background: rgba(20, 35, 55, 0.35); }
 html[data-theme="light"] .drawer {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(241, 246, 252, 0.995));
+  background: linear-gradient(180deg, rgba(243, 247, 251, 0.99), rgba(232, 238, 246, 0.996));
   border-left-color: var(--line2);
   box-shadow: -14px 0 44px rgba(15, 40, 80, 0.22);
 }
@@ -1399,7 +1416,7 @@ html[data-theme="light"] .drow.active { color: #fff; }
 html[data-theme="light"] .drow.active small,
 html[data-theme="light"] .drow.active .dchev { color: #ffe2e6; }
 html[data-theme="light"] .dlabel { color: #56708c; }
-html[data-theme="light"] .dseg { background: rgba(255, 255, 255, 0.84); border-color: rgba(24, 64, 118, 0.18); }
+html[data-theme="light"] .dseg { background: rgba(241, 245, 249, 0.90); border-color: rgba(24, 64, 118, 0.18); }
 html[data-theme="light"] .dseg button { color: #4c6480; }
 html[data-theme="light"] .dseg button.active { color: #fff; }
 html[data-theme="light"] .dswitch { color: #1c3554; }
@@ -1438,7 +1455,7 @@ html[data-theme="light"] .dpt-item .dchev { color: #6b83a0; }
 /* search modal */
 html[data-theme="light"] .search-modal { background: rgba(20, 35, 55, 0.38); }
 html[data-theme="light"] .search-panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(244, 248, 252, 0.995));
+  background: linear-gradient(180deg, rgba(246, 249, 252, 0.99), rgba(235, 240, 246, 0.995));
   border-color: var(--line2); box-shadow: 0 18px 50px rgba(15, 40, 80, 0.28);
 }
 html[data-theme="light"] .search-head { border-bottom-color: rgba(15, 40, 80, 0.08); }

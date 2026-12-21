@@ -103,8 +103,16 @@
     { id: 'daegu', name: '대구', lat: 35.8714, lon: 128.6014, prio: 21 },
     { id: 'gwangju', name: '광주', lat: 35.1595, lon: 126.8526, prio: 22 },
     { id: 'gangneung', name: '강릉', lat: 37.7519, lon: 128.8761, prio: 23 },
-    { id: 'yeosu', name: '여수', lat: 34.7604, lon: 127.6622, prio: 24 },
-    { id: 'ulleung', name: '울릉도', lat: 37.4844, lon: 130.9054, prio: 25 }
+    { id: 'daejeon', name: '대전', lat: 36.3504, lon: 127.3848, prio: 24 },
+    { id: 'yeosu', name: '여수', lat: 34.7604, lon: 127.6622, prio: 25 },
+    { id: 'ulleung', name: '울릉도', lat: 37.4844, lon: 130.9054, prio: 26 },
+    { id: 'pohang', name: '포항', lat: 36.0190, lon: 129.3435, prio: 27 },
+    { id: 'ulsan', name: '울산', lat: 35.5384, lon: 129.3114, prio: 28 },
+    { id: 'suwon', name: '수원', lat: 37.2636, lon: 127.0286, prio: 29 },
+    { id: 'jeonju', name: '전주', lat: 35.8242, lon: 127.1480, prio: 30 },
+    { id: 'cheongju', name: '청주', lat: 36.6424, lon: 127.4890, prio: 31 },
+    { id: 'changwon', name: '창원', lat: 35.2280, lon: 128.6811, prio: 32 },
+    { id: 'mokpo', name: '목포', lat: 34.8118, lon: 126.3922, prio: 33 }
   ];
   var CATALOG = JEJU_SPOTS.map(function (s) { return { id: s.id, name: s.name, lat: s.lat, lon: s.lon, prio: s.prio, kind: 'jeju' }; })
     .concat(EXTRA_PLACES.map(function (c) { return { id: c.id, name: c.name, lat: c.lat, lon: c.lon, prio: c.prio, kind: 'city' }; }));
@@ -148,7 +156,7 @@
   var radarBar, radarLiveBtn, radarInfo;
   var drawer, drawerBackdrop, drawerClose, drawerRadar, dUnitSeg, altSeg, swParticles, swIsobars;
   var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
-  var themeSeg, btnTheme;
+  var themeSeg, btnTheme, brandTitle, regionSeg;
   var radarLayer = null;
   var baseLayer = null, osmLayer = null, detailMode = false;
   var coastLayers = [];
@@ -523,7 +531,7 @@
     var cont = map.getContainer();
     var z = map.getZoom();
     var zoomOn = z >= DIVE_POINT_ZOOM;
-    var minOk = z >= DIVE_POINT_MIN_ZOOM; /* 아시아 전경(zoom < 9)에서는 토글이 켜져 있어도 점을 숨긴다 */
+    var minOk = z >= DIVE_POINT_MIN_ZOOM && isJejuView(); /* zoom < 9 또는 제주 밖(전국 뷰)에서는 토글이 켜져 있어도 점을 숨긴다 */
     var on = minOk && (zoomOn || !!state.divePtsOn);
     cont.classList.toggle('divepts-on', on);
     cont.classList.toggle('divepts-labels', zoomOn);
@@ -1177,17 +1185,24 @@
   }
   var lutCache = {};
   function getLUT(varKey) {
-    /* ☀️ 라이트 모드(밝은 지도)에서는 히트맵 색을 조금 더 진하게(alpha ×1.18) 그려 야외 시인성을 높인다.
-       🌙 다크 모드는 기존 alpha(×0.92) 유지. */
+    /* ☀️ 라이트 모드: 형광 민트/시안이 눈부시지 않도록 히트맵 alpha를 0.52배·최대 0.32로 낮추고 채도를 15% 톤 다운.
+       🌙 다크 모드: 기존 alpha(×0.92) 유지. */
     var light = isLightTheme();
     var cacheKey = varKey + (light ? '|light' : '|dark');
     if (lutCache[cacheKey]) return lutCache[cacheKey];
     var stops = PALETTES[VARS[varKey].palette];
     var lut = new Uint8ClampedArray(256 * 4);
-    var aMul = light ? 1.18 : 0.92;
     for (var i = 0; i < 256; i++) {
       var c = paletteAt(stops, i / 255);
-      lut[i * 4] = c[0]; lut[i * 4 + 1] = c[1]; lut[i * 4 + 2] = c[2]; lut[i * 4 + 3] = Math.min(1, c[3] * aMul) * 255;
+      var r = c[0], g = c[1], b = c[2], a = c[3];
+      if (light) {
+        var lb = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        r = r * 0.85 + lb * 0.15; g = g * 0.85 + lb * 0.15; b = b * 0.85 + lb * 0.15;
+        a = Math.min(0.32, a * 0.52);
+      } else {
+        a = a * 0.92;
+      }
+      lut[i * 4] = Math.round(r); lut[i * 4 + 1] = Math.round(g); lut[i * 4 + 2] = Math.round(b); lut[i * 4 + 3] = a * 255;
     }
     lutCache[cacheKey] = lut;
     return lut;
@@ -1253,6 +1268,8 @@
     map.createPane('detailPane'); map.getPane('detailPane').style.zIndex = 210; map.getPane('detailPane').style.pointerEvents = 'none';
     map.createPane('radarPane'); map.getPane('radarPane').style.zIndex = 220; map.getPane('radarPane').style.pointerEvents = 'none';
     map.createPane('heatPane'); map.getPane('heatPane').style.zIndex = 250; map.getPane('heatPane').style.pointerEvents = 'none';
+    /* 제주 전용 해안선 전용 팬 — 제주 뷰(jeju-focus)일 때만 CSS로 표시/숨김 */
+    map.createPane('coastPane'); map.getPane('coastPane').style.zIndex = 420; map.getPane('coastPane').style.pointerEvents = 'none';
     map.createPane('particlePane'); map.getPane('particlePane').style.zIndex = 300; map.getPane('particlePane').style.pointerEvents = 'none';
     map.createPane('isobarPane'); map.getPane('isobarPane').style.zIndex = 320; map.getPane('isobarPane').style.pointerEvents = 'none';
     map.createPane('diveptPane'); map.getPane('diveptPane').style.zIndex = 640; /* 주요 지점 배지(markerPane 600)보다 항상 위 */
@@ -1280,13 +1297,20 @@
        (dark: glowing cyan on dark tiles · light: deep navy/slate on bright tiles). */
     var cs0 = coastStylesFor(state.theme);
     coastLayers = [];
+    /* 제주 전용 외곽선: coastPane에 그려 제주 뷰(zoom>=9 & 제주 영역)일 때만 CSS로 표시 */
+    function addCoast(ring, st, kind) {
+      var opts = {};
+      for (var kk in st) opts[kk] = st[kk];
+      opts.pane = 'coastPane';
+      return L.polygon(ring, opts).addTo(map);
+    }
     if (window.JEJU_GEO.island && window.JEJU_GEO.island[0]) {
-      coastLayers.push({ kind: 'glow', layer: L.polygon(window.JEJU_GEO.island[0], cs0.glow).addTo(map) });
-      coastLayers.push({ kind: 'coast', layer: L.polygon(window.JEJU_GEO.island[0], cs0.coast).addTo(map) });
+      coastLayers.push({ kind: 'glow', layer: addCoast(window.JEJU_GEO.island[0], cs0.glow, 'glow') });
+      coastLayers.push({ kind: 'coast', layer: addCoast(window.JEJU_GEO.island[0], cs0.coast, 'coast') });
     }
     (window.JEJU_GEO.islets || []).forEach(function (ring) {
-      coastLayers.push({ kind: 'isletGlow', layer: L.polygon(ring, cs0.isletGlow).addTo(map) });
-      coastLayers.push({ kind: 'islet', layer: L.polygon(ring, cs0.islet).addTo(map) });
+      coastLayers.push({ kind: 'isletGlow', layer: addCoast(ring, cs0.isletGlow, 'isletGlow') });
+      coastLayers.push({ kind: 'islet', layer: addCoast(ring, cs0.islet, 'islet') });
     });
 
     /* Subtle Korean geographic labels around Jeju */
@@ -1362,6 +1386,21 @@
       get diveLayout() { return lastDiveLayout; },
       get theme() { return state.theme; },
       setTheme: setTheme,
+      get jejuFocus() { return map.getContainer().classList.contains('jeju-focus'); },
+      get region() { return isJejuView() ? 'jeju' : 'kr'; },
+      isJejuView: isJejuView,
+      setRegion: setRegion,
+      fitKorea: fitKorea,
+      fitJeju: fitJeju,
+      lutAlpha: function (varKey) {
+        var l = getLUT(varKey || state.varKey);
+        var mn = 255, mx = 0, sum = 0, chroma = 0, n = l.length / 4;
+        for (var i = 0; i < l.length; i += 4) {
+          if (l[i + 3] < mn) mn = l[i + 3]; if (l[i + 3] > mx) mx = l[i + 3]; sum += l[i + 3];
+          chroma += Math.max(l[i], l[i + 1], l[i + 2]) - Math.min(l[i], l[i + 1], l[i + 2]);
+        }
+        return { min: +(mn / 255).toFixed(3), max: +(mx / 255).toFixed(3), avg: +(sum / n / 255).toFixed(3), chroma: +(chroma / n / 255).toFixed(3) };
+      },
       divePointMinZoom: DIVE_POINT_MIN_ZOOM
     };
     map.getContainer().classList.toggle('theme-light', isLightTheme());
@@ -1471,8 +1510,92 @@
     var z = map.getZoom();
     var far = z < 7.25;
     map.getContainer().classList.toggle('zoomfar', far);
+    updateJejuFocus();
     updateDetailMode(z >= 12);
     updateDivePointMode();
+  }
+
+  /* =========================================================
+   *  🇰🇷 전국 / 🏝️ 제주 뷰 모드
+   *  zoom >= 9 이고 화면 중심이 제주 영역이면 '제주 모드(jeju-focus)':
+   *    제주 외곽선·지명(한라산/제주 남부 해역)·세부 다이빙 포인트 표시, 타이틀 '제주 바람·파도'
+   *  그 밖(전국 뷰, korea-view):
+   *    제주 외곽선·지명 숨김, 타이틀 '대한민국 바람·파도', 주요 도시 배지 + 전국 최대 풍속 요약
+   * ========================================================= */
+  var JEJU_VIEW_MIN_ZOOM = 9;
+  var KOREA_BOUNDS = [[33.0, 125.4], [38.72, 131.2]]; /* 제주~울릉도 포함 대한민국 전체 */
+  function isJejuView() {
+    if (!map) return false;
+    if (map.getZoom() < JEJU_VIEW_MIN_ZOOM - 1e-6) return false;
+    var c = map.getCenter();
+    return c.lat >= 32.5 && c.lat <= 34.5 && c.lng >= 125.2 && c.lng <= 128.1;
+  }
+  function updateJejuFocus() {
+    if (!map) return;
+    var cont = map.getContainer();
+    var jf = isJejuView();
+    cont.classList.toggle('jeju-focus', jf);
+    cont.classList.toggle('korea-view', !jf);
+    if (brandTitle) {
+      var title = jf ? '제주 바람·파도' : '대한민국 바람·파도';
+      if (brandTitle.textContent !== title) brandTitle.textContent = title;
+      var docTitle = title + ' — 무료 실시간 해양기상 지도';
+      if (document.title !== docTitle) document.title = docTitle;
+    }
+    if (regionSeg) {
+      var rb = regionSeg.querySelectorAll('button[data-region]');
+      for (var i = 0; i < rb.length; i++) {
+        var on = rb[i].dataset.region === (jf ? 'jeju' : 'kr');
+        rb[i].classList.toggle('active', on);
+        rb[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+    }
+    scheduleBadgeLayout();
+  }
+  function mapPadForFit() {
+    var size = map.getSize();
+    var top = layerWrap ? Math.ceil(layerWrap.getBoundingClientRect().bottom) + 10 : 150;
+    var bottom = dockEl ? Math.ceil(dockEl.getBoundingClientRect().height) + 16 : 210;
+    if (top + bottom > size.y - 110) bottom = Math.max(110, size.y - top - 110);
+    return { top: top, bottom: bottom };
+  }
+  function fitJeju(opts) {
+    if (!map) return;
+    var pad = mapPadForFit();
+    var bounds = L.latLngBounds([33.075, 126.10], [33.62, 127.03]);
+    map.fitBounds(bounds, {
+      paddingTopLeft: L.point(14, pad.top),
+      paddingBottomRight: L.point(14, pad.bottom),
+      animate: false
+    });
+    var minZ = (opts && opts.minZoom) || 9;
+    if (map.getZoom() < minZ - 1e-6) map.setView(bounds.getCenter(), minZ, { animate: false });
+    setZoomFar();
+  }
+  function fitKorea() {
+    if (!map) return;
+    var pad = mapPadForFit();
+    map.fitBounds(L.latLngBounds(KOREA_BOUNDS[0], KOREA_BOUNDS[1]), {
+      paddingTopLeft: L.point(10, pad.top),
+      paddingBottomRight: L.point(10, pad.bottom),
+      animate: false
+    });
+    if (map.getZoom() > 7.75) map.setZoom(7.75, { animate: false });
+    setZoomFar();
+  }
+  function setRegion(region) {
+    if (!map) return;
+    closeDrawer();
+    stopPlay(); stopRadarPlay();
+    if (region === 'jeju') {
+      fitJeju({ minZoom: 10 });
+      toggleDivePoints(true);
+      toast('🏝️ 제주 상세 보기 · 제주 외곽선과 연안 다이빙 포인트까지 표시합니다', 2200);
+    } else {
+      fitKorea();
+      toast('🇰🇷 대한민국 전국 보기', 1800);
+    }
+    updateJejuFocus();
   }
 
   function positionCanvases() {
@@ -1509,19 +1632,6 @@
     resizeCanvases();
     resetParticles();
     lastFrameTs = 0;
-  }
-
-  function fitJeju() {
-    var size = map.getSize();
-    var isMobile = size.x < 760;
-    var padTop = 128, padBottom = isMobile ? 198 : 210;
-    var bounds = L.latLngBounds([33.075, 126.10], [33.62, 127.03]);
-    map.fitBounds(bounds, {
-      paddingTopLeft: L.point(14, padTop),
-      paddingBottomRight: L.point(14, padBottom),
-      animate: false
-    });
-    setZoomFar();
   }
 
   /* =========================================================
@@ -1690,8 +1800,11 @@
     document.body.dataset.viewLoading = on ? '1' : '0';
     if (on && data) {
       brandSub.textContent = '이 지역 데이터 불러오는 중…';
+      /* 이전 화면의 최대 풍속(예: 우도)이 새 지역(전국)에서 남아 있지 않도록 불러오는 중 표시 */
+      if (dockNow && !state.radarOn) dockNow.innerHTML = '<b>…</b>화면 데이터 불러오는 중';
     } else {
       updateBrand();
+      updateDockNow();
     }
   }
 
@@ -2571,7 +2684,7 @@
     badges = [];
     placeEntries.forEach(function (pl, idx) {
       var place = pl.place;
-      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge ' + (place.kind === 'jeju' ? 'jw-badge-jeju' : 'jw-badge-city') + '" data-i="' + idx + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
+      var icon = L.divIcon({ className: 'badge-wrap', html: '<div class="jw-badge ' + (place.kind === 'jeju' ? 'jw-badge-jeju' : 'jw-badge-city') + '" data-i="' + idx + '" data-place="' + place.id + '"></div>', iconSize: [0, 0], iconAnchor: [0, 0] });
       var m = L.marker([place.lat, place.lon], { icon: icon, interactive: true, keyboard: false, riseOnHover: false, zIndexOffset: Math.round(600 - place.prio * 15) });
       m.on('click', function (e) { if (e && e.originalEvent) L.DomEvent.stopPropagation(e.originalEvent); openPlaceDetail(place.id); });
       m.addTo(map);
@@ -2659,6 +2772,25 @@
     badgeQueued = true;
     requestAnimationFrame(function () { badgeQueued = false; layoutBadges(); });
   }
+  /* 🇰🇷 전국 뷰 밀집 도시 배치 후보: (dx, dy) 순서로 겹치지 않는 자리를 찾는다.
+     같은 위도 이웃(서울·인천 등)은 좌우로, 남북 이웃은 위로 올리고 리더선을 점까지 연결한다. */
+  var KOREA_BADGE_OFFSETS = (function () {
+    var out = [], dys = [0, 36, 72], dxs = [0, -44, 44, -88, 88];
+    for (var i = 0; i < dys.length; i++) for (var j = 0; j < dxs.length; j++) out.push({ dx: dxs[j], dy: dys[i] });
+    return out;
+  })();
+  function resetBadgeOffset(el) {
+    el.style.removeProperty('--bdx'); el.style.removeProperty('--bdy'); el.style.removeProperty('--blen'); el.style.removeProperty('--brot');
+  }
+  function setBadgeOffset(el, dx, dy) {
+    var vx = -dx, vy = 8 + dy; /* 배지 아래 중심 → 좌표 점까지의 벡터 */
+    var len = Math.sqrt(vx * vx + vy * vy);
+    var rot = Math.atan2(-vx, vy) * 180 / Math.PI;
+    el.style.setProperty('--bdx', dx + 'px');
+    el.style.setProperty('--bdy', dy + 'px');
+    el.style.setProperty('--blen', len.toFixed(1) + 'px');
+    el.style.setProperty('--brot', rot.toFixed(1) + 'deg');
+  }
   function layoutBadges() {
     if (!data || !badges.length) return;
     var size = map.getSize();
@@ -2667,26 +2799,45 @@
     var topSafe = parseFloat(rootStyles.getPropertyValue('--top-h')) || 136;
     var dockH = parseFloat(rootStyles.getPropertyValue('--dock-h')) || 196;
     var dockTop = H - dockH;
+    var jf = isJejuView();
     var i;
-    for (i = 0; i < badges.length; i++) badges[i].el.classList.remove('hidden-badge');
+    for (i = 0; i < badges.length; i++) {
+      var be = badges[i].el;
+      be.classList.remove('hidden-badge');
+      resetBadgeOffset(be);
+      /* 전국 뷰에서는 제주 세부 지점 배지(우도·범섬 등)는 숨기고 제주시·서귀포만 표시 */
+      var kh = !jf && badges[i].place.kind === 'jeju' && badges[i].place.id !== 'jeju' && badges[i].place.id !== 'seogwipo';
+      be.classList.toggle('korea-hide', kh);
+    }
     var order = badges.slice().sort(function (a, b) { return a.place.prio - b.place.prio; });
     var placed = [];
+    /* 제주 뷰에서는 기존처럼 겹치면 숨김, 전국 뷰에서만 오프셋 배치로 촘촘한 주요 도시를 함께 표시 */
+    var cands = jf ? [{ dx: 0, dy: 0 }] : KOREA_BADGE_OFFSETS;
     for (var k = 0; k < order.length; k++) {
       var b = order[k];
+      if (b.el.classList.contains('korea-hide')) { b.inView = false; continue; }
       var p = map.latLngToContainerPoint([b.place.lat, b.place.lon]);
       var w = b.el.offsetWidth || 78, h = b.el.offsetHeight || 22;
-      var box = { x1: p.x - w / 2 - 3, x2: p.x + w / 2 + 3, y1: p.y - h - 10, y2: p.y + 6 };
-      var inView = p.x >= 6 && p.x <= W - 6 && box.y1 >= topSafe + 2 && box.y2 <= dockTop - 2;
-      var collide = !inView;
-      if (!collide) {
+      /* 현재 화면(상단바·하단독 사이 지도 영역)에 들어온 지점인지 — 최대 풍속 요약의 범위 */
+      b.inView = p.x >= 4 && p.x <= W - 4 && p.y >= topSafe + 4 && p.y <= dockTop - 2;
+      var chosen = null;
+      for (var ci = 0; ci < cands.length; ci++) {
+        var off = cands[ci];
+        var cx = p.x + off.dx, cy = p.y - off.dy;
+        var box = { x1: cx - w / 2 - 3, x2: cx + w / 2 + 3, y1: cy - h - 10, y2: cy + 6 };
+        var inView = cx >= 6 + w / 2 - 2 && cx <= W - 6 - w / 2 + 2 && box.y1 >= topSafe + 2 && box.y2 <= dockTop - 2;
+        if (!inView) continue;
+        var collide = false;
         for (var q = 0; q < placed.length; q++) {
           var o = placed[q];
           if (box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1) { collide = true; break; }
         }
+        if (!collide) { chosen = off; placed.push(box); break; }
       }
-      if (collide) b.el.classList.add('hidden-badge');
-      else placed.push(box);
+      if (!chosen) b.el.classList.add('hidden-badge');
+      else if (chosen.dx !== 0 || chosen.dy !== 0) setBadgeOffset(b.el, chosen.dx, chosen.dy);
     }
+    if (!state.radarOn) updateDockNow();
   }
   function markActiveBadge(id) {
     for (var i = 0; i < badges.length; i++) badges[i].el.classList.toggle('active', badges[i].place.id === id);
@@ -2799,7 +2950,11 @@
     if (vk === 'wind_speed' && state.alt !== '10m') label = ALT_INFO[state.alt].label + ' 풍속';
     if (vk === 'wind_gust' && state.alt !== '10m') { dockNow.innerHTML = '<b>–</b>고도별 돌풍 없음'; return; }
     var best = -Infinity, name = null, fmt = null;
+    /* 현재 화면에 보이는(지리적으로 뷰 안에 들어온) 지점만으로 최대값 요약 — 제주 밖이면 전국 주요 지점, 제주 확대 시 제주 지점 기준 */
+    var anyIn = false;
+    for (var i0 = 0; i0 < badges.length; i0++) { if (badges[i0].inView !== false) { anyIn = true; break; } }
     for (var i = 0; i < badges.length; i++) {
+      if (anyIn && badges[i].inView === false) continue;
       var b = badgeValue(i, vk, state.hour);
       if (b.raw === b.raw && b.raw > best) { best = b.raw; name = badges[i].place.name; fmt = b.fmt; }
     }
@@ -4014,6 +4169,10 @@
     /* drawer */
     menuBtn.addEventListener('click', openDrawer);
     if (btnTheme) btnTheme.addEventListener('click', function () { setTheme(isLightTheme() ? 'dark' : 'light'); });
+    if (regionSeg) regionSeg.addEventListener('click', function (e) {
+      var rb = e.target.closest('button[data-region]');
+      if (rb) setRegion(rb.dataset.region === 'jeju' ? 'jeju' : 'kr');
+    });
     if (divePtsBtn) divePtsBtn.addEventListener('click', function () { toggleDivePoints(); });
     drawerClose.addEventListener('click', closeDrawer);
     drawerBackdrop.addEventListener('click', closeDrawer);
@@ -4169,6 +4328,8 @@
     khoaStatus = $('khoaStatus'); khoaKeyInput = $('khoaKeyInput'); khoaSaveBtn = $('khoaSaveBtn'); khoaClearBtn = $('khoaClearBtn');
     themeSeg = $('themeSeg');
     btnTheme = $('btnTheme');
+    brandTitle = topbarEl ? topbarEl.querySelector('.brand h1') : $('brandTitle');
+    regionSeg = $('regionSeg');
 
     initTheme();
     consumeKhoaHash();

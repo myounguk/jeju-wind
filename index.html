@@ -28,7 +28,7 @@
   <div class="brand">
     <div class="logo" aria-hidden="true">🌬️</div>
     <div class="bt">
-      <h1>제주 바람·파도</h1>
+      <h1 id="brandTitle">제주 바람·파도</h1>
       <div id="brandSub">실시간 해양기상 · 30일 예보</div>
     </div>
   </div>
@@ -50,6 +50,10 @@
   <div class="sub-row">
     <div id="subRow" class="sub-chips"></div>
     <div class="sub-actions">
+      <div id="regionSeg" class="seg region-seg" role="tablist" aria-label="지역 빠른 이동">
+        <button data-region="kr" role="tab" aria-selected="false" title="대한민국 전국 보기">🇰🇷 전국</button>
+        <button data-region="jeju" class="active" role="tab" aria-selected="true" title="제주 상세 보기">🏝️ 제주</button>
+      </div>
       <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포·성산 세부 다이빙 포인트 55곳 표시">🤿 다이빙 포인트</button>
       <div id="unitToggle" class="seg" aria-label="풍속 단위">
         <button data-u="ms" class="active">m/s</button>
