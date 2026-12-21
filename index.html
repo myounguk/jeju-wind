@@ -41,24 +41,26 @@
 </header>
 
 <div id="layerWrap">
-  <div class="layer-row" id="layerRow" role="tablist" aria-label="빠른 레이어">
-    <button class="chip active" data-layer="wind" role="tab">💨 바람</button>
-    <button class="chip" data-layer="radar" role="tab">🌧️ 레이더</button>
-    <button class="chip" data-layer="wave" role="tab">🌊 파도·너울</button>
-    <button class="chip" data-layer="temp" role="tab">🌡️ 기온</button>
-  </div>
-  <div class="sub-row">
-    <div id="subRow" class="sub-chips"></div>
-    <div class="sub-actions">
-      <div id="regionSeg" class="seg region-seg" role="tablist" aria-label="지역 빠른 이동">
-        <button data-region="kr" role="tab" aria-selected="false" title="대한민국 전국 보기">🇰🇷 전국</button>
-        <button data-region="jeju" class="active" role="tab" aria-selected="true" title="제주 상세 보기">🏝️ 제주</button>
+  <div id="ctrlStrip" class="ctrl-strip">
+    <div class="layer-row" id="layerRow" role="tablist" aria-label="빠른 레이어">
+      <button class="chip active" data-layer="wind" role="tab"><span class="ci">💨</span>바람</button>
+      <button class="chip" data-layer="radar" role="tab"><span class="ci">🌧️</span>레이더</button>
+      <button class="chip" data-layer="wave" role="tab"><span class="ci">🌊</span>파도</button>
+      <button class="chip" data-layer="temp" role="tab"><span class="ci">🌡️</span>기온</button>
+    </div>
+    <div class="sub-row">
+      <div class="sub-actions">
+        <div id="regionSeg" class="seg region-seg" role="tablist" aria-label="지역 빠른 이동">
+          <button data-region="kr" role="tab" aria-selected="false" title="대한민국 전국 보기"><span class="ci">🇰🇷</span>전국</button>
+          <button data-region="jeju" class="active" role="tab" aria-selected="true" title="제주 상세 보기"><span class="ci">🏝️</span>제주</button>
+        </div>
+        <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포·성산 세부 다이빙 포인트 55곳 표시"><span class="ci">🤿</span>다이빙<span class="dt-pt"> 포인트</span></button>
+        <div id="unitToggle" class="seg" aria-label="풍속 단위">
+          <button data-u="ms" class="active">m/s</button>
+          <button data-u="kt">kt</button>
+        </div>
       </div>
-      <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포·성산 세부 다이빙 포인트 55곳 표시">🤿 다이빙 포인트</button>
-      <div id="unitToggle" class="seg" aria-label="풍속 단위">
-        <button data-u="ms" class="active">m/s</button>
-        <button data-u="kt">kt</button>
-      </div>
+      <div id="subRow" class="sub-chips"></div>
     </div>
   </div>
 </div>

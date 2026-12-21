@@ -45,12 +45,30 @@
   }
 
   /* Palettes: stops are [fraction of domain, [r,g,b,a]] */
+  /* 🍃 Windy-style ramp (m/s): 0~3 보라/파랑(잔잔) → 4~9 청록/초록(보통) → 10~14 연두/노랑 → 15~20 주황/빨강(강풍) → 23+ 자홍/보라 */
+  var WINDY_WIND_RAMP = [
+    [0, [92, 88, 196, 0.60]], [3, [64, 110, 214, 0.66]], [4, [42, 158, 208, 0.68]], [6, [34, 190, 160, 0.70]],
+    [8, [48, 190, 104, 0.72]], [9, [86, 200, 72, 0.73]], [11, [150, 214, 54, 0.74]], [14, [226, 222, 40, 0.76]],
+    [17, [255, 170, 26, 0.78]], [20, [248, 92, 20, 0.80]], [23, [226, 38, 44, 0.82]], [26, [198, 38, 130, 0.84]],
+    [30, [146, 58, 200, 0.86]], [36, [118, 76, 218, 0.88]]
+  ];
+  function windyStops(domainMax) {
+    return WINDY_WIND_RAMP.map(function (s) { return [s[0] / domainMax, s[1].slice()]; });
+  }
+  /* 🌊 Windy-style wave ramp (m): 0~0.4 잔잔한 보라/파랑 → 0.8~1.6 청록/초록 → 2~2.4 연두/노랑 → 2.9~3.4 주황/빨강 → 4+ 자홍 */
+  var WINDY_WAVE_RAMP = [
+    [0, [92, 100, 200, 0.50]], [0.4, [56, 120, 216, 0.62]], [0.8, [36, 166, 206, 0.68]], [1.2, [36, 190, 150, 0.70]],
+    [1.6, [60, 196, 96, 0.72]], [2.0, [140, 212, 56, 0.74]], [2.4, [232, 218, 40, 0.76]], [2.9, [255, 164, 26, 0.78]],
+    [3.4, [244, 84, 22, 0.80]], [4.0, [224, 34, 52, 0.82]], [4.6, [190, 40, 120, 0.84]], [5.0, [140, 58, 190, 0.86]], [5.6, [118, 76, 218, 0.88]]
+  ];
+  function waveStops(domainMax) {
+    return WINDY_WAVE_RAMP.map(function (s) { return [s[0] / domainMax, s[1].slice()]; });
+  }
   var PALETTES = {
-    /* Windy-style wind ramp by knots (domain 0..30 m/s): 0-5 deep blue, 5-10 cyan, 10-15 green, 15-20 yellow, 20-30+ orange/red/magenta */
-    wind: [[0, [42, 38, 118, 0.34]], [0.086, [26, 82, 196, 0.44]], [0.171, [0, 162, 236, 0.50]], [0.257, [0, 206, 190, 0.54]], [0.343, [86, 218, 82, 0.58]], [0.429, [206, 230, 44, 0.62]], [0.514, [255, 200, 0, 0.66]], [0.600, [255, 130, 0, 0.70]], [0.686, [255, 50, 10, 0.74]], [0.857, [230, 0, 82, 0.78]], [1.03, [168, 0, 202, 0.82]]],
-    gust: [[0, [42, 38, 118, 0.32]], [0.129, [26, 82, 196, 0.42]], [0.257, [0, 162, 236, 0.48]], [0.386, [0, 206, 190, 0.52]], [0.514, [86, 218, 82, 0.56]], [0.643, [206, 230, 44, 0.60]], [0.772, [255, 195, 0, 0.64]], [0.90, [255, 120, 0, 0.68]], [1.025, [255, 40, 10, 0.74]], [1.15, [230, 0, 82, 0.78]]],
-    wave: [[0, [30, 60, 130, 0.10]], [0.06, [30, 90, 200, 0.30]], [0.16, [0, 160, 235, 0.42]], [0.30, [0, 210, 175, 0.48]], [0.50, [240, 215, 50, 0.54]], [0.70, [255, 130, 0, 0.60]], [1.0, [230, 30, 80, 0.68]]],
-    period: [[0, [40, 60, 140, 0.12]], [0.25, [0, 150, 220, 0.38]], [0.50, [0, 205, 150, 0.46]], [0.75, [250, 215, 40, 0.52]], [1.0, [255, 90, 40, 0.60]]],
+    wind: windyStops(30),
+    gust: windyStops(40),
+    wave: waveStops(5),
+    period: [[0, [92, 88, 196, 0.55]], [0.25, [36, 150, 214, 0.68]], [0.50, [40, 190, 140, 0.72]], [0.75, [238, 218, 44, 0.78]], [1.0, [245, 90, 30, 0.82]]],
     temp: [[0, [70, 0, 160, 0.42]], [0.135, [45, 90, 220, 0.42]], [0.27, [0, 175, 235, 0.42]], [0.405, [0, 205, 150, 0.42]], [0.54, [150, 225, 60, 0.42]], [0.676, [255, 215, 0, 0.45]], [0.81, [255, 140, 0, 0.50]], [0.946, [240, 50, 30, 0.54]], [1.0, [150, 0, 60, 0.58]]],
     sst: [[0, [50, 40, 160, 0.42]], [0.18, [30, 110, 220, 0.42]], [0.36, [0, 190, 225, 0.42]], [0.55, [90, 225, 130, 0.45]], [0.73, [255, 205, 0, 0.48]], [0.91, [255, 90, 30, 0.52]], [1.09, [200, 0, 60, 0.56]]],
     cloud: [[0, [190, 205, 225, 0.0]], [0.25, [195, 212, 235, 0.14]], [0.5, [215, 228, 242, 0.30]], [0.75, [238, 245, 252, 0.44]], [1.0, [255, 255, 255, 0.58]]],
@@ -145,7 +163,7 @@
   var state = {
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
-    divePtsOn: false, diveZone: 'all', theme: 'light',
+    divePtsOn: false, diveZone: 'all', theme: 'light', legendNote: '',
     detail: null, sheetTab: 'hourly', detailTab: 'dive', _detailKey: null,
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
@@ -163,7 +181,7 @@
   var searchModal, searchInput, searchClose, searchResults, searchStatus, favList, searchBtn, menuBtn;
   var themeSeg, btnTheme, brandTitle, regionSeg;
   var radarLayer = null;
-  var baseLayer = null, osmLayer = null, detailMode = false;
+  var baseLayer = null, osmLayer = null, lineLayer = null, detailMode = false;
   var coastLayers = [];
 
   var data = null;
@@ -1193,8 +1211,8 @@
   }
   var lutCache = {};
   function getLUT(varKey) {
-    /* ☀️ 라이트 모드: 형광 민트/시안이 눈부시지 않도록 히트맵 alpha를 0.52배·최대 0.32로 낮추고 채도를 15% 톤 다운.
-       🌙 다크 모드: 기존 alpha(×0.92) 유지. */
+    /* ☀️ 라이트 모드: Windy처럼 색 구분은 선명하게 유지하되 alpha를 약간 낮춰(×0.90, 최대 0.76) 눈부심을 덜어낸다.
+       🌙 다크 모드: 색을 꽉 채워(×1.04, 최대 0.92) 어두운 타일 위에서도 선명하게. */
     var light = isLightTheme();
     var cacheKey = varKey + (light ? '|light' : '|dark');
     if (lutCache[cacheKey]) return lutCache[cacheKey];
@@ -1204,11 +1222,9 @@
       var c = paletteAt(stops, i / 255);
       var r = c[0], g = c[1], b = c[2], a = c[3];
       if (light) {
-        var lb = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        r = r * 0.85 + lb * 0.15; g = g * 0.85 + lb * 0.15; b = b * 0.85 + lb * 0.15;
-        a = Math.min(0.32, a * 0.52);
+        a = Math.min(0.76, a * 0.90);
       } else {
-        a = a * 0.92;
+        a = Math.min(0.92, a * 1.04);
       }
       lut[i * 4] = Math.round(r); lut[i * 4 + 1] = Math.round(g); lut[i * 4 + 2] = Math.round(b); lut[i * 4 + 3] = a * 255;
     }
@@ -1225,23 +1241,20 @@
     }
     return 'linear-gradient(90deg,' + parts.join(',') + ')';
   }
+  /* Windy-style streamlines: 반투명 흰색(다크)/연회색-흰색(라이트·상세지도) 유선, 풍속이 셀수록 더 밝고 긴 줄기 */
   var P_COLOR_LUT = (function () {
     var arr = [];
     for (var i = 0; i < 64; i++) {
       var f = i / 63;
-      arr.push('rgba(238,247,255,' + (0.30 + f * 0.52).toFixed(2) + ')');
+      arr.push('rgba(255,255,255,' + (0.32 + f * 0.56).toFixed(2) + ')');
     }
     return arr;
   })();
-  /* Bright OSM detail map (zoom >= 12): deep indigo → violet → magenta particles, high contrast on light tiles. */
   var P_DARK_LUT = (function () {
     var arr = [];
     for (var i = 0; i < 64; i++) {
       var f = i / 63;
-      var r = Math.round(22 + f * 140);
-      var g = Math.round(16 + f * 10);
-      var b = Math.round(92 + f * 44);
-      arr.push('rgba(' + r + ',' + g + ',' + b + ',' + (0.70 + f * 0.27).toFixed(2) + ')');
+      arr.push('rgba(247,250,255,' + (0.42 + f * 0.50).toFixed(2) + ')');
     }
     return arr;
   })();
@@ -1271,6 +1284,13 @@
     baseLayer = L.tileLayer(isLightTheme() ? BASE_URL_LIGHT : BASE_URL_DARK, {
       minZoom: 3, maxZoom: 18, attribution: esriAttr
     }).addTo(map);
+
+    /* 🗺️ 해안선·국경선 라인워크: 히트맵보다 위(255)에 같은 Esri Light Gray 타일을 multiply로 겹쳐
+       바람 색 위에서도 해안선·국경선이 선명한 어두운 얇은 선으로 칼같이 드러나게 한다. */
+    map.createPane('linePane');
+    var linePane = map.getPane('linePane');
+    linePane.style.zIndex = 255; linePane.style.pointerEvents = 'none';
+    lineLayer = L.tileLayer(BASE_URL_LIGHT, { minZoom: 3, maxZoom: 18, pane: 'linePane', opacity: 1 }).addTo(map);
 
     /* Panes (bottom → top) */
     map.createPane('detailPane'); map.getPane('detailPane').style.zIndex = 210; map.getPane('detailPane').style.pointerEvents = 'none';
@@ -1372,7 +1392,7 @@
       get state() { return state; },
       get isMoving() { return isMapMoving; },
       get detailMode() { return detailMode; },
-      get layers() { return { base: baseLayer, osm: osmLayer, radar: radarLayer }; },
+      get layers() { return { base: baseLayer, osm: osmLayer, radar: radarLayer, line: lineLayer }; },
       get canvases() { return { heat: heatCanvas, particle: particleCanvas, isobar: isobarCanvas }; },
       get wideReady() { return wideIsFresh(); },
       get wideData() { return wideData; },
@@ -1437,15 +1457,16 @@
   }
   function coastStylesFor(theme) {
     var light = theme === 'light';
+    /* 해안선은 라이트·다크 모두 흰 케이싱 + 어두운 얇은 선으로 통일해 육지와 바다를 칼같이 구분 */
     return {
-      glow: light ? { color: '#1d3f6e', weight: 6, opacity: 0.10, fill: false, interactive: false }
-                  : { color: '#4fc3ff', weight: 6, opacity: 0.15, fill: false, interactive: false },
-      coast: light ? { color: 'rgba(18,45,84,0.92)', weight: 1.7, opacity: 0.95, fillColor: '#2a5b96', fillOpacity: 0.055, interactive: false }
-                   : { color: 'rgba(175,232,255,0.95)', weight: 1.7, opacity: 0.95, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false },
-      isletGlow: light ? { color: '#1d3f6e', weight: 3.5, opacity: 0.10, fill: false, interactive: false }
-                       : { color: '#4fc3ff', weight: 3.5, opacity: 0.13, fill: false, interactive: false },
-      islet: light ? { color: 'rgba(18,45,84,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#2a5b96', fillOpacity: 0.055, interactive: false }
-                   : { color: 'rgba(175,232,255,0.85)', weight: 1.1, opacity: 0.9, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false }
+      glow: light ? { color: '#ffffff', weight: 5, opacity: 0.55, fill: false, interactive: false }
+                  : { color: '#ffffff', weight: 5, opacity: 0.30, fill: false, interactive: false },
+      coast: light ? { color: 'rgba(10,26,48,0.96)', weight: 1.6, opacity: 1, fillColor: '#2a5b96', fillOpacity: 0.05, interactive: false }
+                   : { color: 'rgba(8,18,34,0.95)', weight: 1.6, opacity: 1, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false },
+      isletGlow: light ? { color: '#ffffff', weight: 3, opacity: 0.45, fill: false, interactive: false }
+                       : { color: '#ffffff', weight: 3, opacity: 0.25, fill: false, interactive: false },
+      islet: light ? { color: 'rgba(10,26,48,0.94)', weight: 1.15, opacity: 1, fillColor: '#2a5b96', fillOpacity: 0.05, interactive: false }
+                   : { color: 'rgba(8,18,34,0.92)', weight: 1.15, opacity: 1, fillColor: '#6fc8ff', fillOpacity: 0.045, interactive: false }
     };
   }
   function updateThemeUI() {
@@ -2813,19 +2834,19 @@
 
     var ctx = particleCtx;
     ctx.globalCompositeOperation = 'destination-out';
-    var fade = 1 - Math.pow(0.925, dt * 60);
+    var fade = 1 - Math.pow(0.952, dt * 60);
     ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
     ctx.fillRect(0, 0, pW, pH);
-    /* Bright map (zoom >= 12 OSM detail or ☀️ light theme): deep indigo/violet particles blended source-over.
-       Dark map: glowing white particles blended with lighter. */
+    /* Windy-style streamlines: 반투명 흰색/연회색 유선을 source-over로 그린다.
+       밝은 배경(☀️ 라이트 / 상세 OSM 지도)에서는 아래에 엷은 어두운 케이싱을 한 번 더 그려 밝은 타일 위에서도 보이게. */
     var bright = detailMode || isLightTheme();
-    ctx.globalCompositeOperation = bright ? 'source-over' : 'lighter';
+    ctx.globalCompositeOperation = 'source-over';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
     var uv = getUV(state.hour);
     var zoom = map.getZoom();
-    var SPEED = 560 * Math.pow(2, 10 - zoom);
+    var SPEED = 1500 * Math.pow(2, 10 - zoom);
     var M_DEG_LAT = 110540, rad = Math.PI / 180;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
@@ -2843,14 +2864,20 @@
         continue;
       }
       var ci = clamp(Math.round(sp / 30 * 63), 0, 63);
+      var lw = sp > 14 ? (bright ? 1.7 : 1.55) : sp > 7 ? (bright ? 1.35 : 1.25) : (bright ? 1.05 : 1.0);
       if (bright) {
+        /* 엷은 남색 케이싱: 회색 지도·밝은 OSM 타일 위에서도 흰 유선이 또렷하게 */
+        ctx.strokeStyle = 'rgba(24,46,86,0.17)';
+        ctx.lineWidth = lw + 0.9;
+        ctx.beginPath();
+        ctx.moveTo(p.px, p.py);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
         ctx.strokeStyle = P_DARK_LUT[ci];
-        var lightP = isLightTheme();
-        ctx.lineWidth = lightP ? (sp > 14 ? 2.55 : sp > 7 ? 2.1 : 1.7) : (sp > 14 ? 2.2 : sp > 7 ? 1.85 : 1.5);
       } else {
         ctx.strokeStyle = P_COLOR_LUT[ci];
-        ctx.lineWidth = sp > 14 ? 1.7 : sp > 7 ? 1.35 : 1.05;
       }
+      ctx.lineWidth = lw;
       ctx.beginPath();
       ctx.moveTo(p.px, p.py);
       ctx.lineTo(nx, ny);
@@ -3006,7 +3033,7 @@
         var arrow = (val.dir != null && val.dir === val.dir)
           ? '<span class="b-arrow" style="transform:rotate(' + ((val.dir + 180) % 360).toFixed(0) + 'deg)">▲</span>'
           : '<span class="b-dot"></span>';
-        b.el.innerHTML = (dive ? '<span class="b-dive lv-' + dive.level + '"></span>' : '') + '<span class="b-name">' + escHtml(b.place.name) + '</span>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
+        b.el.innerHTML = (dive ? '<span class="b-dive lv-' + dive.level + '"></span>' : '') + '<span class="b-name">' + escHtml(b.place.name) + '</span><i class="b-brk"></i>' + arrow + '<span class="b-val">' + val.fmt.n + '</span>' + (val.fmt.u ? '<span class="b-unit">' + val.fmt.u + '</span>' : '');
         if (dive) b.el.title = diveLevelTitle(dive); else b.el.removeAttribute('title');
         b.lastKey = key;
       }
@@ -3028,7 +3055,7 @@
   /* 🇰🇷 전국 뷰 밀집 도시 배치 후보: (dx, dy) 순서로 겹치지 않는 자리를 찾는다.
      같은 위도 이웃(서울·인천 등)은 좌우로, 남북 이웃은 위로 올리고 리더선을 점까지 연결한다. */
   var KOREA_BADGE_OFFSETS = (function () {
-    var out = [], dys = [0, 36, 72], dxs = [0, -44, 44, -88, 88];
+    var out = [], dys = [0, 34, 68, 102], dxs = [0, -46, 46, -92, 92];
     for (var i = 0; i < dys.length; i++) for (var j = 0; j < dxs.length; j++) out.push({ dx: dxs[j], dy: dys[i] });
     return out;
   })();
@@ -3036,13 +3063,8 @@
     el.style.removeProperty('--bdx'); el.style.removeProperty('--bdy'); el.style.removeProperty('--blen'); el.style.removeProperty('--brot');
   }
   function setBadgeOffset(el, dx, dy) {
-    var vx = -dx, vy = 8 + dy; /* 배지 아래 중심 → 좌표 점까지의 벡터 */
-    var len = Math.sqrt(vx * vx + vy * vy);
-    var rot = Math.atan2(-vx, vy) * 180 / Math.PI;
     el.style.setProperty('--bdx', dx + 'px');
     el.style.setProperty('--bdy', dy + 'px');
-    el.style.setProperty('--blen', len.toFixed(1) + 'px');
-    el.style.setProperty('--brot', rot.toFixed(1) + 'deg');
   }
   function layoutBadges() {
     if (!data || !badges.length) return;
@@ -3070,14 +3092,15 @@
       var b = order[k];
       if (b.el.classList.contains('korea-hide')) { b.inView = false; continue; }
       var p = map.latLngToContainerPoint([b.place.lat, b.place.lon]);
-      var w = b.el.offsetWidth || 78, h = b.el.offsetHeight || 22;
+      var w = b.el.offsetWidth || 64, h = b.el.offsetHeight || 26;
       /* 현재 화면(상단바·하단독 사이 지도 영역)에 들어온 지점인지 — 최대 풍속 요약의 범위 */
       b.inView = p.x >= 4 && p.x <= W - 4 && p.y >= topSafe + 4 && p.y <= dockTop - 2;
       var chosen = null;
       for (var ci = 0; ci < cands.length; ci++) {
         var off = cands[ci];
         var cx = p.x + off.dx, cy = p.y - off.dy;
-        var box = { x1: cx - w / 2 - 3, x2: cx + w / 2 + 3, y1: cy - h - 10, y2: cy + 6 };
+        /* 텍스트 라벨은 점 위 4px에 붙는다(translate -100% - 4px). 오프셋 dy는 라벨을 위로 올린다 */
+        var box = { x1: cx - w / 2 - 3, x2: cx + w / 2 + 3, y1: cy - h - 6, y2: cy - 1 };
         var inView = cx >= 6 + w / 2 - 2 && cx <= W - 6 - w / 2 + 2 && box.y1 >= topSafe + 2 && box.y2 <= dockTop - 2;
         if (!inView) continue;
         var collide = false;
@@ -3166,6 +3189,13 @@
     updateDockNow();
     if (state.detail && !state.detail.loading && !state.detail.error) renderDetail();
   }
+  var lastTimeSubBase = '';
+  function composeTimeSub(base) {
+    if (base != null) lastTimeSubBase = base;
+    if (!timeSub) return;
+    var note = state.legendNote ? ' · ' + state.legendNote : '';
+    timeSub.textContent = lastTimeSubBase + ' · Open-Meteo' + note;
+  }
   function updateTimeUI() {
     if (!data) return;
     if (state.radarOn) { updateRadarUI(); return; }
@@ -3180,7 +3210,7 @@
       var ad = Math.abs(diff), amt = ad >= 24 ? Math.floor(ad / 24) + '일' + (ad % 24 ? ' ' + (ad % 24) + '시간' : '') : ad + '시간';
       sub = '지금부터 ' + amt + (diff > 0 ? ' 후' : ' 전');
     }
-    timeSub.textContent = sub + ' · Open-Meteo';
+    composeTimeSub(sub);
     if (longBadge) longBadge.hidden = !(data.splitHour && state.hour >= data.splitHour);
   }
 
@@ -3449,6 +3479,8 @@
       }
     }
     legendNote.textContent = note;
+    state.legendNote = note;
+    composeTimeSub(null);
   }
 
   function buildSubChips() {
@@ -4322,7 +4354,7 @@
   function updateLayoutVars() {
     var root = document.documentElement;
     if (dockEl) root.style.setProperty('--dock-h', Math.round(dockEl.offsetHeight) + 'px');
-    if (layerWrap) root.style.setProperty('--top-h', Math.round(layerWrap.getBoundingClientRect().bottom + 8) + 'px');
+    if (layerWrap) root.style.setProperty('--top-h', Math.round(layerWrap.getBoundingClientRect().bottom + 4) + 'px');
   }
 
   /* =========================================================
