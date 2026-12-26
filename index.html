@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>제주 바람·파도 — 무료 실시간 해양기상 지도</title>
-<meta name="description" content="제주·한국·동아시아 어디서나 바람·돌풍·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로. Open-Meteo·RainViewer 무료 데이터.">
+<meta name="description" content="제주·보홀·한국·동아시아 어디서나 바람·돌풍·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로. 제주·보홀 다이빙 포인트 지도. Open-Meteo·RainViewer 무료 데이터.">
 <meta name="theme-color" content="#eef3f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -17,7 +17,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=20261226-bohol">
 <script>/* ☀️ 기본 라이트 모드: 저장값이 'dark'인 사람만 다크 유지, 미설정/그 외는 라이트 */try{var t=localStorage.getItem('jejuWind.theme.v1');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}</script>
 </head>
 <body>
@@ -53,6 +53,7 @@
         <div id="regionSeg" class="seg region-seg" role="tablist" aria-label="지역 빠른 이동">
           <button data-region="kr" role="tab" aria-selected="false" title="대한민국 전국 보기"><span class="ci">🇰🇷</span>전국</button>
           <button data-region="jeju" class="active" role="tab" aria-selected="true" title="제주 상세 보기"><span class="ci">🏝️</span>제주</button>
+          <button data-region="bohol" role="tab" aria-selected="false" title="보홀 상세 보기 · 팡라오·발리카삭·파밀라칸 다이빙 포인트 14곳"><span class="ci">🇵🇭</span>보홀</button>
         </div>
         <button id="divePtsBtn" class="subchip divept-toggle" aria-pressed="false" title="서귀포·성산 세부 다이빙 포인트 55곳 표시"><span class="ci">🤿</span>다이빙<span class="dt-pt"> 포인트</span></button>
         <div id="unitToggle" class="seg" aria-label="풍속 단위">
@@ -113,6 +114,7 @@
   <div id="shList" class="sh-list">
     <div id="shState" class="sh-state" hidden></div>
     <div id="shPanelDive" class="sh-panel sh-panel-dive">
+      <div id="shDiveInfo" class="dive-info" hidden></div>
       <div id="shDive" class="dive-card" hidden></div>
       <div id="shDiveKey" class="dive-key" hidden></div>
     </div>
@@ -242,7 +244,7 @@
 </div>
 
 <script src="vendor/leaflet.js"></script>
-<script src="mapdata.js"></script>
-<script src="app.js"></script>
+<script src="mapdata.js?v=20261226-bohol"></script>
+<script src="app.js?v=20261226-bohol"></script>
 </body>
 </html>

@@ -108,9 +108,35 @@
   var DIVE_POINTS = window.JEJU_GEO.divePoints || [];
   var DIVE_POINT_MAP = {};
   for (var dpi0 = 0; dpi0 < DIVE_POINTS.length; dpi0++) DIVE_POINT_MAP[DIVE_POINTS[dpi0].id] = DIVE_POINTS[dpi0];
-  var DIVE_POINT_ZOOM = 12.5;
+  var DIVE_POINT_ZOOM = 12.5;        /* 제주(서귀포·성산) 세부 포인트: 이 줌 이상에서 이름표 표시 */
+  var DIVE_POINT_ZOOM_BOHOL = 10.25; /* 🇵🇭 보홀 14곳은 넓은 권역이라 더 멀리서도 이름표 표시 */
   var DIVE_POINT_MIN_ZOOM = 9;   /* zoom < 9: 대륙·아시아 뷰에서는 세부 포인트를 숨긴다 */
   var DIVE_ZONES = ['all', '범섬', '문섬', '섶섬', '연안', '성산'];
+  var BOHOL_DIVE_ZONES = ['all', '팡라오 로컬', '발리카삭', '파밀라칸', '팡라오 북부'];
+  /* 🇵🇭 보홀 (팡라오·발리카삭·파밀라칸) — 세부 다이빙 포인트 14곳 */
+  var BOHOL_CENTER = [9.555, 123.80];
+  var BOHOL_FIT_BOUNDS = [[9.488, 123.679], [9.623, 123.935]];
+  function ptRegion(p) { return (p && p.region === 'bohol') ? 'bohol' : 'jeju'; }
+  function regionDivePoints(reg) {
+    var out = [];
+    for (var rdi = 0; rdi < DIVE_POINTS.length; rdi++) if (ptRegion(DIVE_POINTS[rdi]) === reg) out.push(DIVE_POINTS[rdi]);
+    return out;
+  }
+  var JEJU_DIVE_POINTS = regionDivePoints('jeju');
+  var BOHOL_DIVE_POINTS = regionDivePoints('bohol');
+  function diveZonesFor(reg) { return reg === 'bohol' ? BOHOL_DIVE_ZONES : DIVE_ZONES; }
+  function isBoholCoord(lat, lon) { return lat >= 8.8 && lat <= 10.3 && lon >= 122.6 && lon <= 125.0; }
+  function isBoholView() {
+    if (!map) return false;
+    var c = map.getCenter();
+    return isBoholCoord(c.lat, c.lng);
+  }
+  function viewRegion() {
+    if (!map) return 'jeju';
+    if (isBoholView()) return 'bohol';
+    if (isJejuView()) return 'jeju';
+    return 'kr';
+  }
   var THEME_KEY = 'jejuWind.theme.v1';
   var BASE_URL_DARK = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
   var BASE_URL_LIGHT = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
@@ -163,14 +189,14 @@
   var state = {
     hour: 0, wantHour: null, varKey: 'wind_speed', units: 'ms', playing: false,
     alt: '10m', radarOn: false, particlesOn: true, isobarsOn: false,
-    divePtsOn: false, diveZone: 'all', theme: 'light', legendNote: '',
+    divePtsOn: false, diveZone: 'all', theme: 'light', legendNote: '', viewRegion: 'jeju',
     detail: null, sheetTab: 'hourly', detailTab: 'dive', _detailKey: null,
     radar: { frames: [], idx: 0, live: true, loaded: false, loading: false, host: '', latestPast: 0, playing: false }
   };
 
   function $(id) { return document.getElementById(id); }
   var loaderEl, loaderText, retryBtn, sheetEl, shName, shSub, shNow, shList, shRows, shHint, shClose, shFav;
-  var shDive, shDiveKey, shTide, diveSec, diveList, diveSecNote, shMeta;
+  var shDive, shDiveKey, shDiveInfo, shTide, diveSec, diveList, diveSecNote, shMeta;
   var shDtabs, shState, shPanelDive, shPanelTide, shPanelForecast;
   var divePtsBtn, divePtsSec, divePtsList, divePtsNote, diveZoneChips;
   var khoaStatus, khoaKeyInput, khoaSaveBtn, khoaClearBtn;
@@ -496,6 +522,28 @@
     shDiveKey.hidden = false;
     shDiveKey.innerHTML = diveKeyHTML(dv);
   }
+  /* 🇵🇭 보홀 다이빙 포인트 상세: 권역·이동시간·볼거리·실전 메모 */
+  function boholDiveInfoHTML(dp) {
+    return '<div class="dinfo-top"><span class="dinfo-flag">🇵🇭 보홀 · ' + escHtml(dp.zone) + '</span></div>' +
+      (dp.boat ? '<div class="dinfo-row"><span class="dinfo-k">🚤 이동</span><span class="dinfo-v">' + escHtml(dp.boat) + '</span></div>' : '') +
+      (dp.highlights ? '<div class="dinfo-row"><span class="dinfo-k">🐠 볼거리</span><span class="dinfo-v">' + escHtml(dp.highlights) + '</span></div>' : '') +
+      (dp.tip ? '<div class="dinfo-tip">💡 ' + escHtml(dp.tip) + '</div>' : '');
+  }
+  function setDiveInfo(dp) {
+    if (!shDiveInfo) return;
+    if (!dp || ptRegion(dp) !== 'bohol') { shDiveInfo.hidden = true; shDiveInfo.innerHTML = ''; return; }
+    shDiveInfo.hidden = false;
+    shDiveInfo.innerHTML = boholDiveInfoHTML(dp);
+  }
+  /* 🇵🇭 보홀: 한국 KHOA 물때는 제주 해역 전용 — 시도하지 않고 안내 문구만 보여 준다 */
+  function showBoholTideNote() {
+    if (!shTide) return;
+    shTide.hidden = false;
+    shTide.className = 'tide-card bohol-tide';
+    shTide.innerHTML = '<div class="tide-top"><span class="tide-title">🌊 물때 · 조석</span><span class="tide-src bohol">🇵🇭 보홀 해역</span></div>' +
+      '<div class="tide-long">한국 KHOA 물때는 제주 해역 전용 · 보홀은 바람·파도·수온 기준</div>' +
+      '<div class="tide-note">국립해양조사원(KHOA) 조석예보는 제주 관측소 전용이라 보홀에서는 불러오지 않아요. 입수 판단은 위의 바람·파도·너울·수온 예보와 현지 다이빙샵 안내를 기준으로 해 주세요.</div>';
+  }
   function renderDiveList() {
     if (!diveSec || !diveList) return;
     if (!data) { diveSec.hidden = true; return; }
@@ -535,7 +583,7 @@
     diveMarkers = [];
     for (var i = 0; i < DIVE_POINTS.length; i++) {
       var dp = DIVE_POINTS[i];
-      var html = '<div class="jw-divept lv-' + escHtml(dp.levelClass) + '" data-id="' + escHtml(dp.id) + '">' +
+      var html = '<div class="jw-divept lv-' + escHtml(dp.levelClass) + '" data-id="' + escHtml(dp.id) + '" data-region="' + ptRegion(dp) + '">' +
         '<span class="dp-dot" aria-hidden="true"></span>' +
         '<span class="dp-label">' + escHtml(dp.label) + '</span></div>';
       var icon = L.divIcon({ className: 'divept-wrap', html: html, iconSize: [0, 0], iconAnchor: [0, 0] });
@@ -552,17 +600,30 @@
     }
   }
 
+  function diveRegionInView() {
+    if (!map || map.getZoom() < DIVE_POINT_MIN_ZOOM) return null; /* zoom < 9 또는 제주·보홀 밖(전국 뷰)에서는 토글이 켜져 있어도 점을 숨긴다 */
+    var vr = viewRegion();
+    return (vr === 'bohol' || vr === 'jeju') ? vr : null;
+  }
+  function diveLabelZoomFor(reg) { return reg === 'bohol' ? DIVE_POINT_ZOOM_BOHOL : DIVE_POINT_ZOOM; }
+
   function updateDivePointMode() {
     if (!map) return;
     var cont = map.getContainer();
     var z = map.getZoom();
-    var zoomOn = z >= DIVE_POINT_ZOOM;
-    var minOk = z >= DIVE_POINT_MIN_ZOOM && isJejuView(); /* zoom < 9 또는 제주 밖(전국 뷰)에서는 토글이 켜져 있어도 점을 숨긴다 */
+    var reg = diveRegionInView();
+    var zoomOn = !!reg && z >= diveLabelZoomFor(reg);
+    var minOk = !!reg;
     var on = minOk && (zoomOn || !!state.divePtsOn);
     cont.classList.toggle('divepts-on', on);
     cont.classList.toggle('divepts-labels', zoomOn);
     cont.classList.toggle('divefocus', zoomOn);
     cont.classList.toggle('divepts-toofar', !minOk);
+    cont.classList.toggle('divepts-bohol', on && reg === 'bohol');
+    for (var di = 0; di < diveMarkers.length; di++) {
+      var dm = diveMarkers[di];
+      if (dm.el) dm.el.classList.toggle('off-region', !reg || ptRegion(dm.dp) !== reg);
+    }
     if (divePtsBtn) {
       divePtsBtn.classList.toggle('active', !!state.divePtsOn);
       divePtsBtn.setAttribute('aria-pressed', state.divePtsOn ? 'true' : 'false');
@@ -575,7 +636,8 @@
         el.classList.remove('hidden-dp', 'hidden-dplab');
         if (diveMarkers[i].lab) { diveMarkers[i].lab.style.left = ''; diveMarkers[i].lab.style.top = ''; }
       }
-      lastDiveLayout = { total: DIVE_POINTS.length, visible: 0, labels: 0, hiddenLabels: [], hiddenPoints: [], overlaps: 0, zoom: z };
+      var tot = reg === 'bohol' ? BOHOL_DIVE_POINTS.length : (reg === 'jeju' ? JEJU_DIVE_POINTS.length : 0);
+      lastDiveLayout = { total: tot, visible: 0, labels: 0, hiddenLabels: [], hiddenPoints: [], overlaps: 0, zoom: z };
     }
   }
 
@@ -584,11 +646,15 @@
     if (nv === state.divePtsOn) return;
     state.divePtsOn = nv;
     updateDivePointMode();
+    var reg = viewRegion() === 'bohol' ? 'bohol' : 'jeju';
+    var label = reg === 'bohol' ? ('보홀 다이빙 포인트 ' + BOHOL_DIVE_POINTS.length + '곳') : ('세부 다이빙 포인트 ' + JEJU_DIVE_POINTS.length + '곳');
+    var z = map ? map.getZoom() : 0;
+    var lz = diveLabelZoomFor(reg);
     if (nv) {
-      var z = map ? map.getZoom() : 0;
-      if (z < DIVE_POINT_MIN_ZOOM) toast('🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 지도를 확대하면 보여요', 2600);
-      else toast(z >= DIVE_POINT_ZOOM ? '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳을 표시합니다' : '🤿 세부 다이빙 포인트 ' + DIVE_POINTS.length + '곳 · 서귀포·성산을 확대하면 이름이 보여요', 2600);
-      if (z >= DIVE_POINT_ZOOM) scheduleDivePointLayout();
+      if (z < DIVE_POINT_MIN_ZOOM) toast('🤿 ' + label + ' · 지도를 확대하면 보여요', 2600);
+      else if (reg === 'bohol') toast(z >= lz ? '🤿 ' + label + '을 표시합니다' : '🤿 ' + label + ' · 보홀 권역을 확대하면 이름이 보여요', 2600);
+      else toast(z >= lz ? '🤿 ' + label + '을 표시합니다' : '🤿 ' + label + ' · 서귀포·성산을 확대하면 이름이 보여요', 2600);
+      if (z >= lz) scheduleDivePointLayout();
     } else {
       toast('세부 다이빙 포인트 표시를 껐어요', 1800);
     }
@@ -604,7 +670,9 @@
   function layoutDivePoints() {
     if (!map || !diveMarkers.length) return;
     var z = map.getZoom();
-    if (z < DIVE_POINT_ZOOM) return;
+    var reg = diveRegionInView();
+    if (!reg) return;
+    if (z < diveLabelZoomFor(reg)) return;
     var size = map.getSize(), W = size.x, H = size.y;
     var rootStyles = getComputedStyle(document.documentElement);
     var topSafe = parseFloat(rootStyles.getPropertyValue('--top-h')) || 136;
@@ -616,6 +684,7 @@
     for (i = 0; i < diveMarkers.length; i++) {
       var dm = diveMarkers[i];
       if (!dm.el) continue;
+      if (ptRegion(dm.dp) !== reg) { dm.el.classList.add('hidden-dp'); dm._vis = false; continue; }
       dm.el.classList.remove('hidden-dp', 'hidden-dplab');
       if (dm.lab) { dm.lab.style.left = ''; dm.lab.style.top = ''; }
       var pt = map.latLngToContainerPoint([dm.dp.lat, dm.dp.lon]);
@@ -655,7 +724,7 @@
       var o = order[i], px = o._pt.x, py = o._pt.y, w = o._w;
       var h = LAB_H;
       var places = [];
-      var radii = [6, 14, 22, 30];
+      var radii = reg === 'bohol' ? [6, 14, 24, 34, 46, 60, 76, 94] : [6, 14, 22, 30];
       for (var ri = 0; ri < radii.length; ri++) {
         var r = radii[ri];
         places.push(
@@ -679,7 +748,7 @@
     }
     var overlaps = 0;
     for (i = 0; i < labelBoxes.length; i++) for (j = i + 1; j < labelBoxes.length; j++) if (hit(labelBoxes[i], [labelBoxes[j]])) overlaps++;
-    lastDiveLayout = { total: DIVE_POINTS.length, visible: order.length, labels: labelBoxes.length, hiddenLabels: hiddenLabels, hiddenPoints: hiddenPoints, overlaps: overlaps, zoom: z, W: W, H: H };
+    lastDiveLayout = { total: reg === 'bohol' ? BOHOL_DIVE_POINTS.length : JEJU_DIVE_POINTS.length, visible: order.length, labels: labelBoxes.length, hiddenLabels: hiddenLabels, hiddenPoints: hiddenPoints, overlaps: overlaps, zoom: z, W: W, H: H, region: reg };
   }
 
   function markActiveDivePoint(id) {
@@ -693,8 +762,9 @@
   function divePointsShown() {
     if (!map) return false;
     var z = map.getZoom();
-    if (z < DIVE_POINT_MIN_ZOOM) return false; /* 멀리 축소했을 때는 점을 그리지 않는다 */
-    return !!(state.divePtsOn || z >= DIVE_POINT_ZOOM);
+    var reg = diveRegionInView();
+    if (!reg) return false; /* 멀리 축소했을 때·제주/보홀 밖에서는 점을 그리지 않는다 */
+    return !!(state.divePtsOn || z >= diveLabelZoomFor(reg));
   }
 
   /* 탭한 지점에서 가장 가까운 '보이는' 세부 다이빙 포인트(점 또는 이름표)를 화면 픽셀 거리로 찾는다.
@@ -708,7 +778,7 @@
     for (var i = 0; i < diveMarkers.length; i++) {
       var dm = diveMarkers[i];
       if (!dm || !dm.el) continue;
-      if (dm.el.classList.contains('hidden-dp')) continue;
+      if (dm.el.classList.contains('hidden-dp') || dm.el.classList.contains('off-region')) continue;
       if (getComputedStyle(dm.el).display === 'none') continue;
       var c = map.latLngToContainerPoint([dm.dp.lat, dm.dp.lon]);
       var dx0 = p.x - c.x, dy0 = p.y - c.y;
@@ -728,25 +798,49 @@
     return best;
   }
 
+  function currentDiveListRegion() { return viewRegion() === 'bohol' ? 'bohol' : 'jeju'; }
+
   function renderDivePtsList() {
     if (!divePtsList) return;
+    var reg = currentDiveListRegion();
+    var zones = diveZonesFor(reg);
     var zone = state.diveZone || 'all';
+    if (zones.indexOf(zone) < 0) { zone = 'all'; state.diveZone = 'all'; }
+    /* 권역 칩: 제주(범섬·문섬·섶섬·연안·성산) ↔ 보홀(팡라오 로컬·발리카삭·파밀라칸·팡라오 북부) */
+    if (diveZoneChips) {
+      if (diveZoneChips.dataset.region !== reg) {
+        var chHtml = '';
+        for (var zi = 0; zi < zones.length; zi++) {
+          var zz = zones[zi];
+          chHtml += '<button class="dzchip' + (zz === zone ? ' active' : '') + '" data-zone="' + escHtml(zz) + '" role="tab">' + escHtml(zz === 'all' ? '전체' : zz) + '</button>';
+        }
+        diveZoneChips.innerHTML = chHtml;
+        diveZoneChips.dataset.region = reg;
+      } else {
+        var chips = diveZoneChips.querySelectorAll('.dzchip');
+        for (var c = 0; c < chips.length; c++) chips[c].classList.toggle('active', chips[c].dataset.zone === zone);
+      }
+    }
     var activeId = (state.detail && state.detail.divePoint) ? state.detail.divePoint.id : null;
-    var html = '', shown = 0;
-    for (var i = 0; i < DIVE_POINTS.length; i++) {
-      var p = DIVE_POINTS[i];
+    var list = regionDivePoints(reg);
+    var html = '', shown = 0, lastZone = null;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
       if (zone !== 'all' && p.zone !== zone) continue;
+      if (reg === 'bohol' && zone === 'all' && p.zone !== lastZone) {
+        lastZone = p.zone;
+        var zn = 0;
+        for (var zc = 0; zc < list.length; zc++) if (list[zc].zone === p.zone) zn++;
+        html += '<div class="dpt-group">' + escHtml(p.zone) + ' <em>' + zn + '곳</em></div>';
+      }
       shown++;
       html += '<button class="dpt-item lv-' + escHtml(p.levelClass) + (activeId === p.id ? ' active' : '') + '" data-id="' + escHtml(p.id) + '" data-zone="' + escHtml(p.zone) + '">' +
         '<span class="dpt-dot" aria-hidden="true"></span><span class="dpt-name">' + escHtml(p.name) + '</span>' +
         '<span class="dpt-meta">' + escHtml(p.depth) + ' · ' + escHtml(p.level) + '</span><span class="dchev">›</span></button>';
     }
     divePtsList.innerHTML = html;
-    if (divePtsNote) divePtsNote.textContent = (zone === 'all' ? DIVE_POINTS.length : shown) + '곳 · 탭하면 이동';
-    if (diveZoneChips) {
-      var chips = diveZoneChips.querySelectorAll('.dzchip');
-      for (var c = 0; c < chips.length; c++) chips[c].classList.toggle('active', chips[c].dataset.zone === zone);
-    }
+    if (divePtsNote) divePtsNote.textContent = (zone === 'all' ? list.length : shown) + '곳 · 탭하면 이동';
+    if (divePtsBtn) divePtsBtn.title = reg === 'bohol' ? '보홀 다이빙 포인트 14곳 표시' : '서귀포·성산 세부 다이빙 포인트 55곳 표시';
   }
 
   /* =========================================================
@@ -1002,6 +1096,7 @@
   }
   function khoaStationFor(lat, lon) {
     if (lat !== lat || lon !== lon) return null;
+    if (isBoholCoord(lat, lon)) return null; /* 🇵🇭 보홀: 한국 KHOA 조석예보 대상 아님 */
     if (lat < 32.0 || lat > 39.5 || lon < 124.0 || lon > 132.0) return null;
     var best = null, bd = Infinity;
     for (var i = 0; i < KHOA_STATIONS.length; i++) {
@@ -1090,6 +1185,7 @@
     var d = state.detail;
     if (!d || d.loading || d.error) return;
     if (detailIsLand(d)) return;
+    if (isBoholCoord(d.lat, d.lon)) return; /* 보홀은 KHOA 물때를 쓰지 않는다 */
     var times = detailTimes(d);
     if (!times || !times.length) return;
     var hour = Math.min(state.hour, times.length - 1);
@@ -1423,11 +1519,17 @@
       get theme() { return state.theme; },
       setTheme: setTheme,
       get jejuFocus() { return map.getContainer().classList.contains('jeju-focus'); },
-      get region() { return isJejuView() ? 'jeju' : 'kr'; },
+      get boholFocus() { return map.getContainer().classList.contains('bohol-focus'); },
+      get region() { return viewRegion(); },
       isJejuView: isJejuView,
+      isBoholView: isBoholView,
+      viewRegion: viewRegion,
       setRegion: setRegion,
       fitKorea: fitKorea,
       fitJeju: fitJeju,
+      fitBohol: fitBohol,
+      get jejuDivePoints() { return JEJU_DIVE_POINTS; },
+      get boholDivePoints() { return BOHOL_DIVE_POINTS; },
       lutAlpha: function (varKey) {
         var l = getLUT(varKey || state.varKey);
         var mn = 255, mx = 0, sum = 0, chroma = 0, n = l.length / 4;
@@ -1570,11 +1672,14 @@
   function updateJejuFocus() {
     if (!map) return;
     var cont = map.getContainer();
-    var jf = isJejuView();
+    var bf = isBoholView();
+    var jf = !bf && isJejuView();
+    var vr = bf ? 'bohol' : (jf ? 'jeju' : 'kr');
     cont.classList.toggle('jeju-focus', jf);
-    cont.classList.toggle('korea-view', !jf);
+    cont.classList.toggle('bohol-focus', bf);
+    cont.classList.toggle('korea-view', !jf && !bf);
     if (brandTitle) {
-      var title = jf ? '제주 바람·파도' : '대한민국 바람·파도';
+      var title = bf ? '보홀 바람·파도' : (jf ? '제주 바람·파도' : '대한민국 바람·파도');
       if (brandTitle.textContent !== title) brandTitle.textContent = title;
       var docTitle = title + ' — 무료 실시간 해양기상 지도';
       if (document.title !== docTitle) document.title = docTitle;
@@ -1582,10 +1687,14 @@
     if (regionSeg) {
       var rb = regionSeg.querySelectorAll('button[data-region]');
       for (var i = 0; i < rb.length; i++) {
-        var on = rb[i].dataset.region === (jf ? 'jeju' : 'kr');
+        var on = rb[i].dataset.region === vr;
         rb[i].classList.toggle('active', on);
         rb[i].setAttribute('aria-selected', on ? 'true' : 'false');
       }
+    }
+    if (state.viewRegion !== vr) {
+      state.viewRegion = vr;
+      renderDivePtsList();
     }
     scheduleBadgeLayout();
   }
@@ -1620,19 +1729,45 @@
     if (map.getZoom() > 7.75) map.setZoom(7.75, { animate: false });
     setZoomFar();
   }
+  /* 🇵🇭 보홀: 팡라오·발리카삭·파밀라칸 14곳이 한 화면에 모두 들어오는 범위(약 zoom 11) */
+  function fitBohol(opts) {
+    if (!map) return;
+    var pad = mapPadForFit();
+    var bounds = L.latLngBounds(BOHOL_FIT_BOUNDS[0], BOHOL_FIT_BOUNDS[1]);
+    map.fitBounds(bounds, {
+      paddingTopLeft: L.point(8, pad.top),
+      paddingBottomRight: L.point(8, pad.bottom),
+      animate: false
+    });
+    var maxZ = (opts && opts.maxZoom) || 12;
+    if (map.getZoom() > maxZ + 1e-6) map.setView(bounds.getCenter(), maxZ, { animate: false });
+    setZoomFar();
+  }
   function setRegion(region) {
     if (!map) return;
     closeDrawer();
     stopPlay(); stopRadarPlay();
-    if (region === 'jeju') {
+    setDetail(null); markActiveBadge(null);
+    state.diveZone = 'all'; /* 지역을 바꾸면 레이어 서랍의 권역 필터도 전체로 */
+    if (region === 'bohol') {
+      fitBohol();
+      toggleDivePoints(true);
+      updateJejuFocus();
+      updateDivePointMode();
+      toast('🇵🇭 보홀 상세 보기 · 팡라오·발리카삭·파밀라칸 다이빙 포인트 14곳', 2400);
+    } else if (region === 'jeju') {
       fitJeju({ minZoom: 10 });
       toggleDivePoints(true);
+      updateJejuFocus();
+      updateDivePointMode();
       toast('🏝️ 제주 상세 보기 · 제주 외곽선과 연안 다이빙 포인트까지 표시합니다', 2200);
     } else {
       fitKorea();
+      updateJejuFocus();
+      updateDivePointMode();
       toast('🇰🇷 대한민국 전국 보기', 1800);
     }
-    updateJejuFocus();
+    renderDivePtsList();
   }
 
   function positionCanvases() {
@@ -3944,16 +4079,67 @@
     openCoordDetail(dp.lat, dp.lon, dp.name, dp);
   }
 
+  /* 🎯 다이빙 포인트를 탭했을 때 적절한 확대 수준: 보홀 섬(발리카삭·파밀라칸) 13 · 팡라오 로컬/북부 13.5 · 제주 13 */
+  function divePointFocusZoom(dp) {
+    if (ptRegion(dp) === 'bohol') return (dp.zone === '발리카삭' || dp.zone === '파밀라칸') ? 13 : 13.5;
+    return 13;
+  }
+
   function jumpToDivePoint(id) {
     var dp = divePointById(id);
     if (!dp || !map) return;
     closeSearch(); closeDrawer();
     stopPlay(); stopRadarPlay();
     if (state.radarOn) exitRadar();
-    var z = Math.max(map.getZoom(), 13);
+    var wantReg = ptRegion(dp);
+    /* 다른 지역 포인트를 검색·목록에서 찾았을 때는 먼저 그 지역으로 뷰를 옮긴 뒤 확대한다 */
+    if (wantReg === 'bohol' && !isBoholView()) {
+      state.divePtsOn = true;
+      fitBohol();
+      updateJejuFocus();
+      updateDivePointMode();
+    } else if (wantReg === 'jeju' && !isJejuView()) {
+      state.divePtsOn = true;
+      fitJeju({ minZoom: 10 });
+      updateJejuFocus();
+      updateDivePointMode();
+    }
+    state.divePtsOn = true;
+    var z = Math.max(map.getZoom(), divePointFocusZoom(dp));
     map.flyTo([dp.lat, dp.lon], z, { duration: 0.9 });
     openDivePointDetail(id);
     if (state.detail && state.detail.divePoint) renderDivePtsList();
+  }
+
+  /* 🗺️ 레이어 서랍의 권역(존) 선택: 지도를 그 권역의 다이빙 포인트 묶음에 바로 맞춘다 (전체 = 지역 전체) */
+  function flyToDiveZone(zone) {
+    if (!map) return;
+    closeSearch(); closeDrawer();
+    stopPlay(); stopRadarPlay();
+    if (state.radarOn) exitRadar();
+    var reg = currentDiveListRegion();
+    var list = regionDivePoints(reg);
+    var pts = [];
+    for (var i = 0; i < list.length; i++) if (zone === 'all' || list[i].zone === zone) pts.push(list[i]);
+    if (!pts.length) return;
+    state.divePtsOn = true;
+    if (zone === 'all') {
+      if (reg === 'bohol') fitBohol(); else fitJeju({ minZoom: 10 });
+      updateJejuFocus();
+      updateDivePointMode();
+      toast('🤿 ' + (reg === 'bohol' ? '보홀' : '제주') + ' 다이빙 포인트 ' + pts.length + '곳 전체 보기', 1900);
+      return;
+    }
+    updateDivePointMode();
+    var pad = mapPadForFit();
+    var bounds = L.latLngBounds(pts.map(function (p) { return [p.lat, p.lon]; }));
+    map.flyToBounds(bounds, {
+      paddingTopLeft: L.point(16, pad.top),
+      paddingBottomRight: L.point(16, pad.bottom),
+      maxZoom: 14,
+      duration: 0.85
+    });
+    toast('🤿 ' + zone + ' ' + pts.length + '곳으로 이동', 1900);
   }
 
   function alignFcTo(h, targetTimes) {
@@ -4035,14 +4221,15 @@
     shName.textContent = d.name;
     var coordTxt = Math.abs(d.lat).toFixed(2) + '°' + (d.lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(d.lon).toFixed(2) + '°' + (d.lon >= 0 ? 'E' : 'W');
     if (d.loading) shSub.textContent = coordTxt + ' · 불러오는 중…';
-    else if (d.divePoint) shSub.textContent = coordTxt + ' · 세부 다이빙 포인트';
+    else if (d.divePoint) shSub.textContent = coordTxt + (ptRegion(d.divePoint) === 'bohol' ? ' · 보홀 다이빙 포인트' : ' · 세부 다이빙 포인트');
     else if (d.placeId) shSub.textContent = coordTxt + (d.kind === 'jeju' ? ' · 제주 주요 지점' : ' · 주요 도시');
     else shSub.textContent = coordTxt + ' · 지도에서 선택한 위치';
     if (shMeta) {
       if (d.divePoint) {
         var dpMeta = d.divePoint;
         shMeta.hidden = false;
-        shMeta.innerHTML = '<span class="mchip">' + escHtml(dpMeta.area) + '</span>' +
+        shMeta.innerHTML = (ptRegion(dpMeta) === 'bohol' ? '<span class="mchip zone">🇵🇭 ' + escHtml(dpMeta.zone) + '</span>' : '') +
+          '<span class="mchip">' + escHtml(dpMeta.area) + '</span>' +
           '<span class="mchip">수심 ' + escHtml(dpMeta.depth) + '</span>' +
           '<span class="mchip lv-' + escHtml(dpMeta.levelClass) + '">' + escHtml(dpMeta.level) + '</span>' +
           '<span class="mchip entry">' + escHtml(dpMeta.entry) + ' 입수</span>' +
@@ -4057,14 +4244,14 @@
     for (var si = 0; si < stabs.length; si++) stabs[si].classList.toggle('active', stabs[si].dataset.tab === state.sheetTab);
 
     if (d.loading) {
-      setDiveCard(null); setDiveKey(null); setTideCard(null);
+      setDiveInfo(null); setDiveCard(null); setDiveKey(null); setTideCard(null);
       shNow.innerHTML = ''; shHint.textContent = ''; shRows.innerHTML = '';
       showSheetState('loading');
       applyDetailTab();
       return;
     }
     if (d.error) {
-      setDiveCard(null); setDiveKey(null); setTideCard(null);
+      setDiveInfo(null); setDiveCard(null); setDiveKey(null); setTideCard(null);
       shNow.innerHTML = ''; shHint.textContent = ''; shRows.innerHTML = '';
       showSheetState('error', d.error);
       applyDetailTab();
@@ -4093,12 +4280,15 @@
     var sh = ma ? ma.sh[mi] : NaN, sdir = ma ? ma.sdir[mi] : NaN, sp = ma ? ma.sp[mi] : NaN, sst = ma ? ma.sst[mi] : NaN;
 
     /* 🤿 다이빙 적합도 카드 + 핵심 4개 수치 2×2 카드 (바다·다이빙 포인트만) */
+    var boholLoc = isBoholCoord(d.lat, d.lon);
     var dv = land ? null : diveEvaluate(fc, maAll, times, hour, { placeId: d.placeId, lat: d.lat, lon: d.lon });
+    setDiveInfo(d.divePoint);
     setDiveCard(dv, tStr);
     setDiveKey(dv);
-    /* 🌊 물때 · 만조·간조 & 일출·일몰 카드 (바다·다이빙 포인트만) */
+    /* 🌊 물때 · 만조·간조 & 일출·일몰 카드 (바다·다이빙 포인트만)
+       🇵🇭 보홀은 한국 KHOA 물때를 시도하지 않고 안내 문구만 표시 */
     var tideTd = land ? null : tideEvaluate(fc, maAll, times, hour, tStr);
-    if (tideTd && !tideTd.long) {
+    if (tideTd && !tideTd.long && !boholLoc) {
       var khoaSt = khoaStationFor(d.lat, d.lon);
       if (khoaSt && getKhoaKey()) {
         var kck = khoaCacheKey(khoaSt, tideTd.date);
@@ -4111,7 +4301,8 @@
         }
       }
     }
-    setTideCard(tideTd);
+    if (!land && boholLoc) showBoholTideNote();
+    else setTideCard(tideTd);
 
     var w = windParts(wnd.sp), g = windParts(wg);
     var wmo = wmoInfo(wc);
@@ -4268,7 +4459,7 @@
     var out = [];
     for (var i = 0; i < DIVE_POINTS.length; i++) {
       var p = DIVE_POINTS[i];
-      var hay = (p.name + ' ' + p.label + ' ' + p.area + ' ' + p.zone).replace(/\s+/g, '').toLowerCase();
+      var hay = (p.name + ' ' + p.label + ' ' + p.area + ' ' + p.zone + (ptRegion(p) === 'bohol' ? ' 보홀 bohol' : '')).replace(/\s+/g, '').toLowerCase();
       if (hay.indexOf(qq) === -1) continue;
       var nm = p.name.replace(/\s+/g, '').toLowerCase();
       var lb = p.label.replace(/\s+/g, '').toLowerCase();
@@ -4283,7 +4474,7 @@
     for (i = 0; i < local.length; i++) {
       var p = divePointById(local[i].id);
       if (!p) continue;
-      rows.push({ kind: 'divept', id: p.id, name: p.name, sub: p.area + ' · ' + p.depth + ' · ' + p.level + ' · ' + p.entry });
+      rows.push({ kind: 'divept', id: p.id, name: p.name, sub: (ptRegion(p) === 'bohol' ? '🇵🇭 보홀 ' + p.zone + ' · ' : '') + p.area + ' · ' + p.depth + ' · ' + p.level + ' · ' + p.entry });
     }
     for (i = 0; i < remote.length; i++) {
       var r = remote[i];
@@ -4464,7 +4655,7 @@
     if (btnTheme) btnTheme.addEventListener('click', function () { setTheme(isLightTheme() ? 'dark' : 'light'); });
     if (regionSeg) regionSeg.addEventListener('click', function (e) {
       var rb = e.target.closest('button[data-region]');
-      if (rb) setRegion(rb.dataset.region === 'jeju' ? 'jeju' : 'kr');
+      if (rb) setRegion(rb.dataset.region);
     });
     if (divePtsBtn) divePtsBtn.addEventListener('click', function () { toggleDivePoints(); });
     drawerClose.addEventListener('click', closeDrawer);
@@ -4477,6 +4668,7 @@
       if (zchip) {
         state.diveZone = zchip.dataset.zone || 'all';
         renderDivePtsList();
+        flyToDiveZone(state.diveZone);
         return;
       }
       var dpt = e.target.closest('.dpt-item');
@@ -4601,7 +4793,7 @@
    * ========================================================= */
   function boot() {
     loaderEl = $('loader'); loaderText = $('loaderText'); retryBtn = $('retryBtn');
-    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shMeta = $('shMeta'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shDiveKey = $('shDiveKey'); shTide = $('shTide');
+    sheetEl = $('sheet'); shName = $('shName'); shSub = $('shSub'); shMeta = $('shMeta'); shNow = $('shNow'); shList = $('shList'); shRows = $('shRows'); shHint = $('shHint'); shClose = $('shClose'); shFav = $('shFav'); shDive = $('shDive'); shDiveKey = $('shDiveKey'); shTide = $('shTide'); shDiveInfo = $('shDiveInfo');
     shDtabs = $('shDtabs'); shState = $('shState'); shPanelDive = $('shPanelDive'); shPanelTide = $('shPanelTide'); shPanelForecast = $('shPanelForecast');
     divePtsBtn = $('divePtsBtn'); divePtsSec = $('divePtsSec'); divePtsList = $('divePtsList'); divePtsNote = $('divePtsNote'); diveZoneChips = $('diveZoneChips');
     sheetTabsEl = sheetEl.querySelector('.sheet-tabs');
