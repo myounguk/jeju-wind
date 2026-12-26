@@ -3,21 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>제주 바람·파도 — 무료 실시간 해양기상 지도</title>
-<meta name="description" content="제주·보홀·한국·동아시아 어디서나 바람·돌풍·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로. 제주·보홀 다이빙 포인트 지도. Open-Meteo·RainViewer 무료 데이터.">
+<title>Dive Weather · 전국·제주·보홀</title>
+<meta name="description" content="전국·제주·보홀 다이빙 포인트의 바람·돌풍·파도·너울·수온·기온·구름·강수·대기질·레이더를 30일 시간별로 보여 주는 무료 해양기상 지도. Open-Meteo·RainViewer 무료 데이터.">
 <meta name="theme-color" content="#eef3f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" id="statusBarMeta" content="default">
-<meta name="apple-mobile-web-app-title" content="제주 바람·파도">
-<meta property="og:title" content="제주 바람·파도 — 무료 실시간 해양기상 지도">
-<meta property="og:description" content="제주 전역 바람·파도·너울·기온 30일 시간별 예보 지도">
+<meta name="apple-mobile-web-app-title" content="Dive Weather">
+<meta property="og:title" content="Dive Weather">
+<meta property="og:site_name" content="Dive Weather">
+<meta property="og:description" content="전국·제주·보홀 다이빙 포인트의 바람·파도·수온을 30일 시간별로. 무료 실시간 해양기상 지도.">
 <meta property="og:type" content="website">
-<link rel="manifest" href="manifest.json">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Dive Weather">
+<meta name="twitter:description" content="전국·제주·보홀 다이빙 포인트의 바람·파도·수온을 30일 시간별로. 무료 실시간 해양기상 지도.">
+<link rel="manifest" href="manifest.json?v=20261226-diveweather">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="app.css?v=20261226-bohol">
+<link rel="stylesheet" href="app.css?v=20261226-diveweather">
 <script>/* ☀️ 기본 라이트 모드: 저장값이 'dark'인 사람만 다크 유지, 미설정/그 외는 라이트 */try{var t=localStorage.getItem('jejuWind.theme.v1');document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}</script>
 </head>
 <body>
@@ -28,7 +32,7 @@
   <div class="brand">
     <div class="logo" aria-hidden="true">🌬️</div>
     <div class="bt">
-      <h1 id="brandTitle">제주 바람·파도</h1>
+      <h1 id="brandTitle">Dive Weather</h1>
       <div id="brandSub">실시간 해양기상 · 30일 예보</div>
     </div>
   </div>
@@ -244,7 +248,7 @@
 </div>
 
 <script src="vendor/leaflet.js"></script>
-<script src="mapdata.js?v=20261226-bohol"></script>
-<script src="app.js?v=20261226-bohol"></script>
+<script src="mapdata.js?v=20261226-diveweather"></script>
+<script src="app.js?v=20261226-diveweather"></script>
 </body>
 </html>

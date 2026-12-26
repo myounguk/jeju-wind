@@ -1,4 +1,4 @@
-/* 바람·파도 지도 (jeju-wind)
+/* Dive Weather — 다이빙 바다·기상예보 지도 (jeju-wind)
  * 100% free, API-key-free live data:
  *   - Open-Meteo Forecast API (14일 1시간 간격, 지면/850hPa/500hPa 바람·기온·구름·강수·기압)
  *   - Open-Meteo Ensemble API (gfs_seamless control, 15~30일 720시간 스티치, IndexedDB 캐시)
@@ -1657,9 +1657,9 @@
   /* =========================================================
    *  🇰🇷 전국 / 🏝️ 제주 뷰 모드
    *  zoom >= 9 이고 화면 중심이 제주 영역이면 '제주 모드(jeju-focus)':
-   *    제주 외곽선·지명(한라산/제주 남부 해역)·세부 다이빙 포인트 표시, 타이틀 '제주 바람·파도'
+   *    제주 외곽선·지명(한라산/제주 남부 해역)·세부 다이빙 포인트 표시, 타이틀 'Dive Weather · 제주'
    *  그 밖(전국 뷰, korea-view):
-   *    제주 외곽선·지명 숨김, 타이틀 '대한민국 바람·파도', 주요 도시 배지 + 전국 최대 풍속 요약
+   *    제주 외곽선·지명 숨김, 타이틀 'Dive Weather · 전국', 주요 도시 배지 + 전국 최대 풍속 요약
    * ========================================================= */
   var JEJU_VIEW_MIN_ZOOM = 9;
   var KOREA_BOUNDS = [[33.0, 125.4], [38.72, 131.2]]; /* 제주~울릉도 포함 대한민국 전체 */
@@ -1679,7 +1679,7 @@
     cont.classList.toggle('bohol-focus', bf);
     cont.classList.toggle('korea-view', !jf && !bf);
     if (brandTitle) {
-      var title = bf ? '보홀 바람·파도' : (jf ? '제주 바람·파도' : '대한민국 바람·파도');
+      var title = bf ? 'Dive Weather · 보홀' : (jf ? 'Dive Weather · 제주' : 'Dive Weather · 전국');
       if (brandTitle.textContent !== title) brandTitle.textContent = title;
       var docTitle = title + ' — 무료 실시간 해양기상 지도';
       if (document.title !== docTitle) document.title = docTitle;

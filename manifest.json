@@ -1,7 +1,7 @@
 {
-  "name": "제주 바람·파도",
-  "short_name": "제주 바람",
-  "description": "제주·한국·동아시아 바람·파도·너울·기온·구름·강수·대기질·레이더를 30일 시간별로 보여 주는 무료 해양기상 지도",
+  "name": "Dive Weather",
+  "short_name": "Dive Weather",
+  "description": "전국·제주·보홀 다이빙 포인트의 바람·파도·수온과 30일 시간별 해양기상 예보 지도",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
